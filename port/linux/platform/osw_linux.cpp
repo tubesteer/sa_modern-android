@@ -1942,6 +1942,14 @@ extern "C" void __stack_chk_fail(void)
 }
 #endif
 
+#if defined(__ANDROID__)
+// SDLActivity runs libmain.so's SDL_main, found by its C name: this file is compiled with main=SDL_main (CMakeLists's
+// COMPILE_DEFINITIONS for it), so the declaration gives the definition below C linkage
+extern "C" __attribute__((visibility("default"))) int SDL_main(int argc, char **argv);
+// platform/touch_android.cpp: fingers are the pad while the game is played and no menu is open
+void PortTouchSetGameplay(bool playing);
+#endif
+
 int main(int argc, char **argv)
 {
     bool8 firstRun = true;
@@ -1973,6 +1981,11 @@ int main(int argc, char **argv)
 
     // a crash writes crash-<date>-<time>.txt in the user folder, and to stderr (#5619); the hang watchdog's thread
     // names its functions and adds the other threads
+#if defined(__ANDROID__)
+    // Android's own crash handler (the tombstone, logcat) is left in place unless $GTASA_PORT_CRASH_REPORT is set: the
+    // port's replaces it with a report file in the user folder
+    if (getenv("GTASA_PORT_CRASH_REPORT"))
+#endif
     PortCrashReportInstall(DescribeGameForCrash);
     PortHangWatchdogStart(DescribeGameForHang);
     const char *crashTest = getenv("GTASA_PORT_CRASH_TEST");
@@ -2201,6 +2214,10 @@ int main(int argc, char **argv)
                 break;
             }
             }
+#if defined(__ANDROID__)
+            // touch is the pad only in play with no menu open (the pause menu is the menu's: touch is the cursor there)
+            PortTouchSetGameplay(gGameState == GS_PLAYING_GAME && !FrontEndMenuManager.m_field5c);
+#endif
             bWindowActive = TRUE;
         }
 

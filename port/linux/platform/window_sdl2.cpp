@@ -35,6 +35,9 @@
 #include <vector>
 
 #include "skeleton/skeleton.h"
+#if defined(__ANDROID__)
+#include "touch_android.h"  // the on-screen pad (stage E)
+#endif
 
 namespace {
 
@@ -439,6 +442,10 @@ bool PortWindowInitialise()
     eventThread = pthread_self();
     pumpTrace = getenv("GTASA_PORT_TRACE") != NULL;
     StartTestPads();
+#if defined(__ANDROID__)
+    // the on-screen controls: a virtual pad, so the pads layer sees one more pad (touch_android.h)
+    PortTouchStart();
+#endif
     // the game reads keys, not text (osw.cpp has no WM_CHAR): no input method in between
     SDL_StopTextInput();
     if (getenv("GTASA_PORT_TRACE")) {
@@ -454,6 +461,9 @@ void PortWindowShutdown()
 {
     if (pumpTrace && longestGapUntil)
         fprintf(stderr, "SDL2: longest gap between event pumps %.0f ms, until %s\n", longestGap / 1e6, longestGapUntil);
+#if defined(__ANDROID__)
+    PortTouchStop();
+#endif
     PortPadsClose();
     if (testPad)
         SDL_JoystickClose(testPad);
@@ -957,6 +967,9 @@ bool PortWindowPollEvent(PortEvent *event)
             switch (sdl.window.event) {
             case SDL_WINDOWEVENT_FOCUS_GAINED:
             case SDL_WINDOWEVENT_FOCUS_LOST:
+#if defined(__ANDROID__)
+                PortTouchReleaseAll();  // no finger stays down across a focus change
+#endif
                 event->type = PORT_EVENT_FOCUS;
                 event->down = sdl.window.event == SDL_WINDOWEVENT_FOCUS_GAINED;
                 return true;
@@ -975,6 +988,22 @@ bool PortWindowPollEvent(PortEvent *event)
                 return true;
             }
             break;
+#if defined(__ANDROID__)
+        // the on-screen pad's fingers (touch_android.cpp): taken only while the game is played, else SDL's touch-to-mouse
+        // events make the finger the cursor
+        case SDL_FINGERDOWN:
+        case SDL_FINGERMOTION:
+        case SDL_FINGERUP: {
+            int touchWidth = 0, touchHeight = 0;
+            if (window)
+                SDL_GetWindowSize(window, &touchWidth, &touchHeight);
+            PortTouchHandleEvent(&sdl, touchWidth, touchHeight);
+            break;
+        }
+        case SDL_APP_WILLENTERBACKGROUND:
+            PortTouchReleaseAll();
+            break;
+#endif
         case SDL_KEYDOWN:
         case SDL_KEYUP:
             if (sdl.key.repeat)
@@ -1013,6 +1042,9 @@ bool PortWindowPollEvent(PortEvent *event)
             break;
         }
     }
+#if defined(__ANDROID__)
+    PortTouchEndOfEvents();  // once a frame: the fingers' state to the virtual pad
+#endif
     return false;
 }
 

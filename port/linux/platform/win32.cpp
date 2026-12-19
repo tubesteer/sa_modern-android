@@ -710,7 +710,12 @@ BOOL WINAPI TerminateThread(HANDLE object, DWORD)
         return FALSE;
     // a detached thread's id means nothing once it has ended; while `finished` is false under the lock it hasn't
     pthread_mutex_lock(&thread->lock);
+#if defined(__ANDROID__)
+    // Bionic has no pthread_cancel; only CUserTracksStuff::CancelScan calls this and nothing calls that.
+    BOOL cancelled = FALSE;
+#else
     BOOL cancelled = thread->started && !thread->finished && pthread_cancel(thread->thread) == 0;
+#endif
     pthread_mutex_unlock(&thread->lock);
     return cancelled;
 }
@@ -848,7 +853,7 @@ static ssize_t TextRead(void *cookie, char *buffer, size_t size)
     return (ssize_t)out;
 }
 
-#if defined(__APPLE__)
+#if defined(__APPLE__) || defined(__ANDROID__)
 // macOS has BSD's funopen where glibc has fopencookie (docs/macos-port.md#platform-layer)
 static int TextReadBSD(void *cookie, char *buffer, int size)
 {
@@ -890,7 +895,7 @@ FILE *gtasa_fopen(const char *name, const char *mode)
         return file;
     TextReader *reader = new TextReader;
     reader->file = file;
-#if defined(__APPLE__)
+#if defined(__APPLE__) || defined(__ANDROID__)
     FILE *text = funopen(reader, TextReadBSD, NULL, TextSeek, TextClose);
 #else
     cookie_io_functions_t functions = {TextRead, NULL, TextSeek, TextClose};

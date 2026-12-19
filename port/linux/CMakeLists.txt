@@ -318,6 +318,9 @@ endif()
 if(SDL2_FOUND)
   # and the start-up selection window (#4686); the pads on SDL's game controllers, shared with the Windows exes
   set(WINDOW_SOURCE platform/window_sdl2.cpp platform/select_dialog_sdl2.cpp platform/pads_sdl2.cpp)
+  if(ANDROID)
+    list(APPEND WINDOW_SOURCE platform/touch_android.cpp)
+  endif()
 else()
   set(WINDOW_SOURCE platform/window_null.cpp)
 endif()
@@ -612,6 +615,8 @@ if(ANDROID)
   add_library(main SHARED $<TARGET_OBJECTS:gtasa_game> $<TARGET_OBJECTS:gtasa_renderware>
               $<TARGET_OBJECTS:gtasa_thirdparty> $<TARGET_OBJECTS:gtasa_platform> ${RENDERER_OBJECTS})
   set(GTASA_MAIN_TARGET main)
+  # SDLActivity calls SDL_main: compile osw_linux.cpp with main=SDL_main
+  set_property(SOURCE platform/osw_linux.cpp APPEND PROPERTY COMPILE_DEFINITIONS main=SDL_main)
 else()
   add_executable(gta_sa $<TARGET_OBJECTS:gtasa_game> $<TARGET_OBJECTS:gtasa_renderware>
                  $<TARGET_OBJECTS:gtasa_thirdparty> $<TARGET_OBJECTS:gtasa_platform> ${RENDERER_OBJECTS})
