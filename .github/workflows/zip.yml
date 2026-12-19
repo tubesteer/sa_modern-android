@@ -1,0 +1,69 @@
+name: Extract Uploaded ZIP
+
+on:
+  push:
+    paths:
+      - '*.zip'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Extract ZIP to repo root
+        run: |
+          shopt -s nullglob
+          zips=(*.zip)
+          if [ ${#zips[@]} -eq 0 ]; then
+            echo "Tidak ada file .zip di root repo"
+            exit 0
+          fi
+
+          for z in "${zips[@]}"; do
+            rm -rf /tmp/extracted
+            mkdir -p /tmp/extracted
+            unzip -q -o "$z" -d /tmp/extracted
+
+            entries=(/tmp/extracted/*)
+            SRC="/tmp/extracted"
+
+            if [ ${#entries[@]} -eq 1 ] && [ -d "${entries[0]}" ]; then
+              top_name="$(basename "${entries[0]}")"
+              # Jangan buang folder teratas kalau memang nama folder asli repo
+              case "$top_name" in
+                port|src|thirdparty|tools|docs|nix|android|linux)
+                  SRC="/tmp/extracted"
+                  ;;
+                *)
+                  SRC="${entries[0]}"
+                  ;;
+              esac
+            fi
+
+            rm -rf "$SRC/.github/workflows"
+            cp -a "$SRC/." .
+
+            rm -f "$z"
+            rm -rf /tmp/extracted
+          done
+
+      - name: Commit extracted files
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "Tidak ada perubahan untuk di-commit"
+            exit 0
+          fi
+          git commit -m "Extract uploaded zip into repository [skip ci]"
+          git push
