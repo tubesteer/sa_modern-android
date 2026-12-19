@@ -63,6 +63,15 @@ jobs:
 
           sed -i "s/version \"3.25.1\"/version \"${CMAKE_VER}\"/" port/android/app/build.gradle
 
+      - name: Prepare isolated Ogg/Vorbis headers (Tahap A)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libogg-dev libvorbis-dev
+          mkdir -p "${GITHUB_WORKSPACE}/vorbis-headers"
+          cp -r /usr/include/ogg "${GITHUB_WORKSPACE}/vorbis-headers/"
+          cp -r /usr/include/vorbis "${GITHUB_WORKSPACE}/vorbis-headers/"
+          echo "GTASA_VORBIS_INCLUDE_DIR=${GITHUB_WORKSPACE}/vorbis-headers" >> "$GITHUB_ENV"
+
       - name: Fetch SDL2 (${{ env.SDL2_VERSION }})
         run: |
           git clone --depth 1 --branch "${SDL2_VERSION}" https://github.com/libsdl-org/SDL.git "${GITHUB_WORKSPACE}/SDL2"
