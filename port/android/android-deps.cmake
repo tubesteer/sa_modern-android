@@ -21,7 +21,15 @@ if(NOT TARGET PkgConfig::SDL2)
 endif()
 set(SDL2_FOUND TRUE)
 
-# Stage A: audio & vorbis disabled (will be wired in Stage D).
+# Header-only Ogg/Vorbis for AEVorbisDecoder.h & stubs/vorbis_null.c (Tahap A).
+# Full libogg/libvorbis linking is wired in Tahap D.
+set(GTASA_VORBIS_INCLUDE_DIR "" CACHE PATH "Isolated directory containing ogg/ and vorbis/ headers")
+if(GTASA_VORBIS_INCLUDE_DIR AND EXISTS "${GTASA_VORBIS_INCLUDE_DIR}/vorbis/vorbisfile.h")
+  include_directories(SYSTEM "${GTASA_VORBIS_INCLUDE_DIR}")
+  message(STATUS "Android: using Vorbis headers from ${GTASA_VORBIS_INCLUDE_DIR}")
+endif()
+
+# Stage A: audio & vorbis linking disabled (will be wired in Stage D).
 set(OPENAL_FOUND FALSE)
 set(VORBISFILE_FOUND FALSE)
 set(FFMPEG_FOUND FALSE)
