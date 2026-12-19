@@ -41,14 +41,17 @@ jobs:
         with:
           gradle-version: '8.5'
 
-      - name: Set up Android SDK, NDK & CMake
+      - name: Set up Android SDK
         uses: android-actions/setup-android@v3
-        with:
-          packages: |
-            platforms;android-${{ env.COMPILE_SDK }}
-            build-tools;${{ env.BUILD_TOOLS }}
-            ndk;${{ env.NDK_VERSION }}
-            cmake;${{ env.CMAKE_VERSION }}
+
+      - name: Install Android SDK packages
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager \
+            "platforms;android-${COMPILE_SDK}" \
+            "build-tools;${BUILD_TOOLS}" \
+            "ndk;${NDK_VERSION}" \
+            "cmake;${CMAKE_VERSION}"
 
       - name: Fetch SDL2 (${{ env.SDL2_VERSION }})
         run: |
