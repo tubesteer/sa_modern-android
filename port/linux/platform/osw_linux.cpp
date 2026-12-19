@@ -1943,15 +1943,100 @@ extern "C" void __stack_chk_fail(void)
 #endif
 
 #if defined(__ANDROID__)
+#include <android/log.h>
+#include <fcntl.h>
+
 // SDLActivity runs libmain.so's SDL_main, found by its C name: this file is compiled with main=SDL_main (CMakeLists's
 // COMPILE_DEFINITIONS for it), so the declaration gives the definition below C linkage
 extern "C" __attribute__((visibility("default"))) int SDL_main(int argc, char **argv);
 // platform/touch_android.cpp: fingers are the pad while the game is played and no menu is open
 void PortTouchSetGameplay(bool playing);
+
+namespace {
+int androidLogPipe[2] = {-1, -1};
+FILE *androidLogFile = NULL;
+
+void *AndroidLogThread(void *)
+{
+    pthread_setname_np(pthread_self(), "SAModernLog");
+    char buf[1024];
+    char line[1024];
+    size_t lineLen = 0;
+    ssize_t n;
+    while ((n = read(androidLogPipe[0], buf, sizeof(buf))) > 0) {
+        if (androidLogFile) {
+            fwrite(buf, 1, (size_t)n, androidLogFile);
+            fflush(androidLogFile);
+        }
+        for (ssize_t i = 0; i < n; ++i) {
+            char c = buf[i];
+            if (c == '\n' || lineLen >= sizeof(line) - 1) {
+                line[lineLen] = '\0';
+                if (lineLen > 0)
+                    __android_log_write(ANDROID_LOG_INFO, "sa_modern", line);
+                lineLen = 0;
+            } else {
+                line[lineLen++] = c;
+            }
+        }
+    }
+    return NULL;
+}
+
+void AndroidStartFileLogging()
+{
+    if (androidLogPipe[0] >= 0)
+        return;
+
+    const char *logPath = getenv("GTASA_LOG_FILE");
+    char fallback[512];
+    if (!logPath || !logPath[0]) {
+        const char *userDir = getenv("GTASA_USER_DIR");
+        if (userDir && userDir[0]) {
+            snprintf(fallback, sizeof(fallback), "%s/sa_modern.log", userDir);
+            logPath = fallback;
+        } else {
+            logPath = "/sdcard/GTASA-PC/sa_modern.log";
+        }
+    }
+
+    androidLogFile = fopen(logPath, "w");
+    if (androidLogFile) {
+        time_t now = time(NULL);
+        struct tm tmNow;
+        localtime_r(&now, &tmNow);
+        char stamp[64];
+        strftime(stamp, sizeof(stamp), "%Y-%m-%d %H:%M:%S", &tmNow);
+        fprintf(androidLogFile, "=== sa_modern Android log started at %s ===\n", stamp);
+        fprintf(androidLogFile, "GTASA_DATA=%s\nGTASA_USER_DIR=%s\nGTASA_LOG_FILE=%s\n\n",
+                getenv("GTASA_DATA") ? getenv("GTASA_DATA") : "(unset)",
+                getenv("GTASA_USER_DIR") ? getenv("GTASA_USER_DIR") : "(unset)",
+                logPath);
+        fflush(androidLogFile);
+    }
+
+    if (pipe(androidLogPipe) != 0)
+        return;
+
+    setvbuf(stdout, NULL, _IOLBF, 0);
+    setvbuf(stderr, NULL, _IONBF, 0);
+    dup2(androidLogPipe[1], STDOUT_FILENO);
+    dup2(androidLogPipe[1], STDERR_FILENO);
+
+    pthread_t thread;
+    if (pthread_create(&thread, NULL, AndroidLogThread, NULL) == 0)
+        pthread_detach(thread);
+
+    fprintf(stderr, "log: mirroring stdout/stderr to %s and logcat tag 'sa_modern'\n", logPath);
+}
+}  // namespace
 #endif
 
 int main(int argc, char **argv)
 {
+#if defined(__ANDROID__)
+    AndroidStartFileLogging();
+#endif
     bool8 firstRun = true;
     RwV2d pos;
     uint32 lastState = ~0u;
