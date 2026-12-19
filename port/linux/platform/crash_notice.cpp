@@ -11,7 +11,9 @@
 
 #include <dirent.h>
 #include <pthread.h>
+#if !defined(__ANDROID__)
 #include <spawn.h>
+#endif
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -59,6 +61,10 @@ void *Reap(void *child)
 // the folder in the system's file manager; not waited for (a file manager may stay), the child reaped on a thread
 void OpenFolder(const char *folder)
 {
+#if defined(__ANDROID__)
+    (void)folder;
+    return;
+#else
 #if defined(__APPLE__)
     const char *program = "open";
 #else
@@ -74,6 +80,7 @@ void OpenFolder(const char *folder)
     pthread_t reaper;
     if (pthread_create(&reaper, NULL, Reap, (void *)(intptr_t)child) == 0)
         pthread_detach(reaper);
+#endif
 }
 
 bool Quiet()
