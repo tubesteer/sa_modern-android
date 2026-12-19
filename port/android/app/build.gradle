@@ -6,6 +6,10 @@ def sdl2Dir = System.getenv("GTASA_SDL2_DIR")
         ?: (project.findProperty("GTASA_SDL2_DIR")?.toString())
         ?: file("${rootDir}/../../SDL2").absolutePath
 
+def vorbisIncDir = System.getenv("GTASA_VORBIS_INCLUDE_DIR")
+        ?: (project.findProperty("GTASA_VORBIS_INCLUDE_DIR")?.toString())
+        ?: ""
+
 android {
     namespace 'com.samodern.android'
     compileSdk 34
@@ -31,6 +35,7 @@ android {
                     "-DGTASA_PORT_USERTRACKS=null",
                     "-DGTASA_PORT_AUDIO=null",
                     "-DGTASA_SDL2_DIR=${sdl2Dir}",
+                    "-DGTASA_VORBIS_INCLUDE_DIR=${vorbisIncDir}",
                     "-DANDROID_STL=c++_shared",
                     "-DANDROID_PLATFORM=android-24"
                 )
