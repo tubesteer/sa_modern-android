@@ -610,6 +610,9 @@ const struct
 #if defined(__APPLE__)
     // macOS: Metal's (#4680); it has no GL ES, and Vulkan only through MoltenVK
     {"metal", "Metal"},
+#elif defined(__ANDROID__)
+    // Android: GL ES 2 only, so PortSelectDevice auto-skips the desktop selection dialog
+    {"gles2", "OpenGL"},
 #else
     {"gles2", "OpenGL"},
     {"vulkan", "Vulkan"},

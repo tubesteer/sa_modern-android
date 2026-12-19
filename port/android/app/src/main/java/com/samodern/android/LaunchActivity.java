@@ -336,6 +336,7 @@ public class LaunchActivity extends Activity {
             Os.setenv("GTASA_DATA", DATA_DIR, true);
             Os.setenv("GTASA_USER_DIR", userDir.getAbsolutePath(), true);
             Os.setenv("GTASA_LOG_FILE", activeLog.getAbsolutePath(), true);
+            Os.setenv("GTASA_PORT_SELECT", "skip", true);
         } catch (ErrnoException e) {
             Toast.makeText(this, "Gagal set env: " + e.getMessage(), Toast.LENGTH_LONG).show();
             return;
