@@ -42,6 +42,9 @@ void PortTouchSetMapOpen(bool open);
 bool PortTouchIsMapOpen();
 bool PortTouchTakeMapBack();
 
+void PortTouchSetScrollList(bool open);
+bool PortTouchIsScrollList();
+
 int PortTouchGetControls(PortTouchControl *out, int max);
 
 #endif

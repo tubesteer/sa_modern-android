@@ -71,6 +71,7 @@ bool cutsceneActive;
 bool skipCutscenePending;
 bool mapOpen;
 bool mapBackPending;
+bool scrollListOpen;
 int contextFlags = 0;
 int activeWeaponType = 0;
 Finger fingers[MAX_FINGERS];
@@ -608,6 +609,16 @@ void PortTouchSetMapOpen(bool open)
 bool PortTouchIsMapOpen()
 {
     return mapOpen;
+}
+
+void PortTouchSetScrollList(bool open)
+{
+    scrollListOpen = open;
+}
+
+bool PortTouchIsScrollList()
+{
+    return scrollListOpen;
 }
 
 bool PortTouchTakeMapBack()
