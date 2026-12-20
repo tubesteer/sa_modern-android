@@ -4,8 +4,9 @@
 // window_sdl2.cpp's test pad is), whose axes and buttons the fingers move. pads_sdl2.cpp sees it as one more pad, so
 // PortPadGetState, dinput_pads.cpp and CPad are untouched, and a Bluetooth pad plugged in beside it still works.
 //
-// Touch is only a pad while the game is played (PortTouchSetGameplay): in the menus SDL's touch-to-mouse events are
-// on, so a finger is the cursor, which PC's menus are written for.
+// Touch is only a pad while the game is played and no cutscene/menu is open (PortTouchSetGameplay). In the menus and
+// map, window_sdl2.cpp maps finger events directly to game-scaled cursor moves, left-click taps, and 2-finger pinch
+// zoom (no synthetic SDL touch-mouse events).
 //
 // The layout is in units of the window's HEIGHT, from the left or the right edge and from the bottom, so the circles
 // stay round and in reach on any aspect ratio. PortTouchGetControls gives it, with the state, for the overlay that
@@ -31,18 +32,31 @@ void PortTouchStop();
 // A finger event (SDL_FINGERDOWN/MOTION/UP) with the window's size. True if the touch layer took it.
 bool PortTouchHandleEvent(const SDL_Event *event, int width, int height);
 
+// Handles overlay buttons that appear outside normal gameplay (cutscene SKIP pill, map BACK pill).
+// Returns true if the finger event was consumed by one of those buttons.
+bool PortTouchHandleOverlayEvent(const SDL_Event *event, int width, int height);
+
 // Once each time the event queue is empty (window_sdl2.cpp's PortWindowPollEvent): the fingers' state goes to the pad.
 void PortTouchEndOfEvents();
 
 // Lets every finger go (the window lost focus, the app went to the background, the game's state changed).
 void PortTouchReleaseAll();
 
-// True while the game is played and no menu is open: fingers drive the pad and SDL's touch-to-mouse is off.
+// True while the game is played and no menu/cutscene is open: fingers drive the virtual pad.
 void PortTouchSetGameplay(bool playing);
-
-// The controls, for the overlay. Returns how many were written (at most max).
 bool PortTouchIsGameplay();
 
+// Cutscene state and one-shot skip request.
+void PortTouchSetCutscene(bool active);
+bool PortTouchIsCutscene();
+bool PortTouchTakeSkipCutscene();
+
+// Pause map state and one-shot back request.
+void PortTouchSetMapOpen(bool open);
+bool PortTouchIsMapOpen();
+bool PortTouchTakeMapBack();
+
+// The controls, for the overlay. Returns how many were written (at most max).
 int PortTouchGetControls(PortTouchControl *out, int max);
 
 #endif

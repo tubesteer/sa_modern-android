@@ -65,10 +65,36 @@ struct Finger {
 
 SDL_Joystick *pad;
 bool gameplay;
+bool cutsceneActive;
+bool skipCutscenePending;
+bool mapOpen;
+bool mapBackPending;
 Finger fingers[MAX_FINGERS];
 int windowW = 1, windowH = 1;
 int lastAxis[SDL_CONTROLLER_AXIS_MAX];
 int lastButton[SDL_CONTROLLER_BUTTON_DPAD_RIGHT + 1];
+
+// Overlay pill geometry in window-height units (mirrored in TouchOverlayView.java)
+// Cutscene SKIP pill (bottom-right)
+bool HitCutsceneSkip(float px, float py, int w, int h)
+{
+    float cx = w - 0.16f * h;
+    float cy = h - 0.12f * h;
+    float hw = 0.12f * h;
+    float hh = 0.065f * h;
+    return px >= cx - hw && px <= cx + hw && py >= cy - hh && py <= cy + hh;
+}
+
+// Map BACK pill (top-left)
+bool HitMapBack(float px, float py, int w, int h)
+{
+    (void)w;
+    float cx = 0.15f * h;
+    float cy = 0.095f * h;
+    float hw = 0.125f * h;
+    float hh = 0.060f * h;
+    return px >= cx - hw && px <= cx + hw && py >= cy - hh && py <= cy + hh;
+}
 
 void CenterOf(const Control &c, float *px, float *py)
 {
@@ -243,8 +269,9 @@ bool PortTouchStart()
     // window may not have yet when the game starts
     SDL_SetHint(SDL_HINT_ACCELEROMETER_AS_JOYSTICK, "0");
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
-    // touch is the mouse until the game is played (PortTouchSetGameplay)
-    SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "1");
+    // window_sdl2.cpp converts menu/map fingers directly to game coordinates, taps, and pinch-to-zoom;
+    // never let SDL inject conflicting synthetic mouse events
+    SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
     SDL_VirtualJoystickDesc desc;
     memset(&desc, 0, sizeof(desc));
     desc.version = SDL_VIRTUAL_JOYSTICK_DESC_VERSION;
@@ -267,6 +294,10 @@ bool PortTouchStart()
     memset(lastAxis, 0, sizeof(lastAxis));
     memset(lastButton, 0, sizeof(lastButton));
     gameplay = false;
+    cutsceneActive = false;
+    skipCutscenePending = false;
+    mapOpen = false;
+    mapBackPending = false;
     fprintf(stderr, "touch: virtual pad attached\n");
     return true;
 }
@@ -353,14 +384,82 @@ void PortTouchReleaseAll()
     Apply();
 }
 
+bool PortTouchHandleOverlayEvent(const SDL_Event *event, int width, int height)
+{
+    if (width <= 0 || height <= 0 || event->tfinger.touchId == SDL_MOUSE_TOUCHID)
+        return false;
+    float px = event->tfinger.x * width;
+    float py = event->tfinger.y * height;
+
+    if (cutsceneActive) {
+        if (event->type == SDL_FINGERDOWN && HitCutsceneSkip(px, py, width, height)) {
+            skipCutscenePending = true;
+            return true;
+        }
+        return false;
+    }
+
+    if (mapOpen) {
+        if (event->type == SDL_FINGERDOWN && HitMapBack(px, py, width, height)) {
+            mapBackPending = true;
+            return true;
+        }
+        return false;
+    }
+
+    return false;
+}
+
 void PortTouchSetGameplay(bool playing)
 {
     if (!pad || playing == gameplay)
         return;
     gameplay = playing;
     PortTouchReleaseAll();
-    // in play a finger is the pad's, in the menus it is the cursor
-    SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, playing ? "0" : "1");
+}
+
+void PortTouchSetCutscene(bool active)
+{
+    if (cutsceneActive == active)
+        return;
+    cutsceneActive = active;
+    if (!active)
+        skipCutscenePending = false;
+}
+
+bool PortTouchIsCutscene()
+{
+    return cutsceneActive;
+}
+
+bool PortTouchTakeSkipCutscene()
+{
+    if (!skipCutscenePending)
+        return false;
+    skipCutscenePending = false;
+    return true;
+}
+
+void PortTouchSetMapOpen(bool open)
+{
+    if (mapOpen == open)
+        return;
+    mapOpen = open;
+    if (!open)
+        mapBackPending = false;
+}
+
+bool PortTouchIsMapOpen()
+{
+    return mapOpen;
+}
+
+bool PortTouchTakeMapBack()
+{
+    if (!mapBackPending)
+        return false;
+    mapBackPending = false;
+    return true;
 }
 
 int PortTouchGetControls(PortTouchControl *out, int max)
@@ -398,7 +497,19 @@ bool PortTouchIsGameplay()
 extern "C" __attribute__((visibility("default")))
 jboolean JNICALL Java_com_samodern_android_TouchOverlayView_nativeIsGameplay(JNIEnv *, jclass)
 {
-    return PortTouchIsGameplay() ? JNI_TRUE : JNI_FALSE;
+    return (PortTouchIsGameplay() && !PortTouchIsCutscene()) ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" __attribute__((visibility("default")))
+jboolean JNICALL Java_com_samodern_android_TouchOverlayView_nativeIsCutscene(JNIEnv *, jclass)
+{
+    return PortTouchIsCutscene() ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" __attribute__((visibility("default")))
+jboolean JNICALL Java_com_samodern_android_TouchOverlayView_nativeIsMapOpen(JNIEnv *, jclass)
+{
+    return PortTouchIsMapOpen() ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" __attribute__((visibility("default")))

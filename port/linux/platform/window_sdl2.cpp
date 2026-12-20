@@ -27,6 +27,7 @@
 #endif
 #include <errno.h>
 #include <fcntl.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -61,6 +62,40 @@ SDL_GLContext context;
 bool windowFullScreen;
 int wheelSinceRead;
 int gameWidth, gameHeight;  // the video mode's, which the renderer scales to the window
+#if defined(__ANDROID__)
+struct MenuTouchFinger {
+    bool used;
+    SDL_FingerID id;
+    float x, y;
+};
+MenuTouchFinger menuFingers[2];
+bool touchMouseLeft;
+bool pinchActive;
+float pinchLastDist;
+float pinchAccum;
+
+void ResetMenuTouch()
+{
+    menuFingers[0].used = false;
+    menuFingers[1].used = false;
+    touchMouseLeft = false;
+    pinchActive = false;
+    pinchLastDist = 0.0f;
+    pinchAccum = 0.0f;
+}
+
+int MenuFingerCount()
+{
+    return (menuFingers[0].used ? 1 : 0) + (menuFingers[1].used ? 1 : 0);
+}
+
+float MenuFingerDist()
+{
+    float dx = menuFingers[1].x - menuFingers[0].x;
+    float dy = menuFingers[1].y - menuFingers[0].y;
+    return sqrtf(dx * dx + dy * dy);
+}
+#endif
 // SDL's relative mode, asked for by DirectInput's exclusive mouse (PortWindowSetRelativeMouse) or by the game's play
 // (PortWindowHoldMouse, #5357), and whether it's on; the game's last warp while it was (in the window's coordinates,
 // heldX -1 for none), where the cursor goes when it ends
@@ -973,6 +1008,7 @@ bool PortWindowPollEvent(PortEvent *event)
             case SDL_WINDOWEVENT_FOCUS_LOST:
 #if defined(__ANDROID__)
                 PortTouchReleaseAll();  // no finger stays down across a focus change
+                ResetMenuTouch();
 #endif
                 event->type = PORT_EVENT_FOCUS;
                 event->down = sdl.window.event == SDL_WINDOWEVENT_FOCUS_GAINED;
@@ -1001,11 +1037,111 @@ bool PortWindowPollEvent(PortEvent *event)
             int touchWidth = 0, touchHeight = 0;
             if (window)
                 SDL_GetWindowSize(window, &touchWidth, &touchHeight);
-            PortTouchHandleEvent(&sdl, touchWidth, touchHeight);
+            // First check overlay pills (cutscene SKIP, map BACK)
+            if (PortTouchHandleOverlayEvent(&sdl, touchWidth, touchHeight)) {
+                ResetMenuTouch();
+                break;
+            }
+            // During active gameplay, fingers drive the virtual controller pad
+            if (PortTouchHandleEvent(&sdl, touchWidth, touchHeight))
+                break;
+            // Outside gameplay (menus, pause screen, map): full touchscreen direct cursor + 2-finger map pinch zoom
+            if (touchWidth <= 0 || touchHeight <= 0 || sdl.tfinger.touchId == SDL_MOUSE_TOUCHID)
+                break;
+            float fx = sdl.tfinger.x * touchWidth;
+            float fy = sdl.tfinger.y * touchHeight;
+            if (sdl.type == SDL_FINGERDOWN) {
+                int slot = -1;
+                for (int i = 0; i < 2; i++) {
+                    if (menuFingers[i].used && menuFingers[i].id == sdl.tfinger.fingerId) { slot = i; break; }
+                }
+                if (slot < 0) {
+                    for (int i = 0; i < 2; i++) {
+                        if (!menuFingers[i].used) { slot = i; break; }
+                    }
+                }
+                if (slot < 0)
+                    break;
+                menuFingers[slot].used = true;
+                menuFingers[slot].id = sdl.tfinger.fingerId;
+                menuFingers[slot].x = fx;
+                menuFingers[slot].y = fy;
+
+                if (MenuFingerCount() == 2 && PortTouchIsMapOpen()) {
+                    touchMouseLeft = false;
+                    pinchActive = true;
+                    pinchLastDist = MenuFingerDist();
+                    pinchAccum = 0.0f;
+                    break;
+                }
+                if (MenuFingerCount() == 1) {
+                    pinchActive = false;
+                    touchMouseLeft = true;
+                    event->type = PORT_EVENT_MOUSE_MOVE;
+                    int ex = (int)fx, ey = (int)fy;
+                    int gx, gy, gw, gh;
+                    if (GameRect(&gx, &gy, &gw, &gh)) {
+                        ex = (int)((long long)(ex - gx) * gameWidth / gw);
+                        ey = (int)((long long)(ey - gy) * gameHeight / gh);
+                    }
+                    event->x = ex;
+                    event->y = ey;
+                    return true;
+                }
+            } else if (sdl.type == SDL_FINGERMOTION) {
+                int slot = -1;
+                for (int i = 0; i < 2; i++) {
+                    if (menuFingers[i].used && menuFingers[i].id == sdl.tfinger.fingerId) { slot = i; break; }
+                }
+                if (slot < 0)
+                    break;
+                menuFingers[slot].x = fx;
+                menuFingers[slot].y = fy;
+
+                if (pinchActive && MenuFingerCount() == 2 && PortTouchIsMapOpen()) {
+                    float dist = MenuFingerDist();
+                    pinchAccum += dist - pinchLastDist;
+                    pinchLastDist = dist;
+                    float minDim = (float)(touchWidth < touchHeight ? touchWidth : touchHeight);
+                    float step = minDim * 0.025f;
+                    if (step < 8.0f) step = 8.0f;
+                    while (pinchAccum >= step) {
+                        wheelSinceRead += 120;  // spread fingers apart -> zoom in
+                        pinchAccum -= step;
+                    }
+                    while (pinchAccum <= -step) {
+                        wheelSinceRead -= 120;  // pinch fingers together -> zoom out
+                        pinchAccum += step;
+                    }
+                    break;
+                }
+                if (!pinchActive && MenuFingerCount() == 1) {
+                    event->type = PORT_EVENT_MOUSE_MOVE;
+                    int ex = (int)fx, ey = (int)fy;
+                    int gx, gy, gw, gh;
+                    if (GameRect(&gx, &gy, &gw, &gh)) {
+                        ex = (int)((long long)(ex - gx) * gameWidth / gw);
+                        ey = (int)((long long)(ey - gy) * gameHeight / gh);
+                    }
+                    event->x = ex;
+                    event->y = ey;
+                    return true;
+                }
+            } else if (sdl.type == SDL_FINGERUP) {
+                for (int i = 0; i < 2; i++) {
+                    if (menuFingers[i].used && menuFingers[i].id == sdl.tfinger.fingerId)
+                        menuFingers[i].used = false;
+                }
+                if (MenuFingerCount() < 2)
+                    pinchActive = false;
+                if (MenuFingerCount() == 0)
+                    touchMouseLeft = false;
+            }
             break;
         }
         case SDL_APP_WILLENTERBACKGROUND:
             PortTouchReleaseAll();
+            ResetMenuTouch();
             break;
 #endif
         case SDL_KEYDOWN:
@@ -1123,7 +1259,11 @@ void PortWindowGetMouseState(PortMouseState *state)
     wheelSinceRead = 0;
     memset(state->buttons, 0, sizeof(state->buttons));
     // DirectInput's order: left, right, middle, then the two X buttons
+#if defined(__ANDROID__)
+    state->buttons[0] = ((buttons & SDL_BUTTON_LMASK) || testMouseLeft || touchMouseLeft) ? 0x80 : 0;
+#else
     state->buttons[0] = ((buttons & SDL_BUTTON_LMASK) || testMouseLeft) ? 0x80 : 0;
+#endif
     state->buttons[1] = (buttons & SDL_BUTTON_RMASK) ? 0x80 : 0;
     state->buttons[2] = (buttons & SDL_BUTTON_MMASK) ? 0x80 : 0;
     state->buttons[3] = (buttons & SDL_BUTTON_X1MASK) ? 0x80 : 0;

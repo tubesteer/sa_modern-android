@@ -1952,8 +1952,254 @@ extern "C" void __stack_chk_fail(void)
 // SDLActivity runs libmain.so's SDL_main, found by its C name: this file is compiled with main=SDL_main (CMakeLists's
 // COMPILE_DEFINITIONS for it), so the declaration gives the definition below C linkage
 extern "C" __attribute__((visibility("default"))) int SDL_main(int argc, char **argv);
-// platform/touch_android.cpp: fingers are the pad while the game is played and no menu is open
+#include "Animation/CutsceneMgr.h"
+#include "Core/Wanted.h"
+#include "Core/World.h"
+#include "FrontEnd/Menus.h"
+#include "FrontEnd/Radar.h"
+#include "Renderer/weather.h"
+// platform/touch_android.cpp: fingers are the pad while the game is played and no menu/cutscene is open
 void PortTouchSetGameplay(bool playing);
+void PortTouchSetCutscene(bool active);
+bool PortTouchTakeSkipCutscene();
+void PortTouchSetMapOpen(bool open);
+bool PortTouchTakeMapBack();
+
+// ---- Android ImGui-style Mod Menu backend (thread-safe queue executed on the game thread) ----
+namespace {
+pthread_mutex_t modMutex = PTHREAD_MUTEX_INITIALIZER;
+bool modGodMode = false;
+bool modAntiWanted = false;
+
+enum ModCmdType {
+    MOD_CMD_NONE = 0,
+    MOD_CMD_TELEPORT,
+    MOD_CMD_TELEPORT_WAYPOINT,
+    MOD_CMD_SPAWN_VEHICLE,
+    MOD_CMD_ACTION,
+    MOD_CMD_SET_WANTED,
+    MOD_CMD_SET_WEATHER,
+    MOD_CMD_SET_HOUR,
+};
+
+struct ModCmd {
+    int type;
+    int arg1;
+    float x, y, z;
+};
+
+const int MOD_CMD_MAX = 32;
+ModCmd modQueue[MOD_CMD_MAX];
+int modQueueHead = 0;
+int modQueueTail = 0;
+
+void ModEnqueue(int type, int arg1, float x, float y, float z)
+{
+    pthread_mutex_lock(&modMutex);
+    int next = (modQueueHead + 1) % MOD_CMD_MAX;
+    if (next != modQueueTail) {
+        modQueue[modQueueHead].type = type;
+        modQueue[modQueueHead].arg1 = arg1;
+        modQueue[modQueueHead].x = x;
+        modQueue[modQueueHead].y = y;
+        modQueue[modQueueHead].z = z;
+        modQueueHead = next;
+    }
+    pthread_mutex_unlock(&modMutex);
+}
+
+void ModTeleportPlayer(float x, float y, float z)
+{
+    CPlayerPed *ped = FindPlayerPed();
+    if (!ped)
+        return;
+    CVehicle *veh = FindPlayerVehicle(-1, false);
+    CVector pos(x, y, z);
+    if (veh)
+        veh->Teleport(pos, false);
+    else
+        ped->Teleport(pos, false);
+}
+
+void ModProcessAction(int action)
+{
+    switch (action) {
+    case 1: CCheat::MoneyArmourHealthCheat(); break;
+    case 2: CCheat::HealthCheat(); break;
+    case 3: CCheat::WeaponCheat1(); break;
+    case 4: CCheat::WeaponCheat2(); break;
+    case 5: CCheat::WeaponCheat3(); break;
+    case 6: CCheat::ParachuteCheat(); break;
+    case 7: CCheat::JetpackCheat(); break;
+    case 8: CCheat::StaminaCheat(); break;
+    case 9: CCheat::WeaponSkillsCheat(); break;
+    case 10: CCheat::VehicleSkillsCheat(); break;
+    case 11: CCheat::MuscleCheat(); break;
+    case 12: CCheat::FatCheat(); break;
+    case 13: CCheat::SkinnyCheat(); break;
+    case 20: CCheat::FixCarCheat(); break;
+    case 21: CCheat::PinkCarsCheat(); break;
+    case 22: CCheat::BlackCarsCheat(); break;
+    case 23: CCheat::BlowUpCarsCheat(); break;
+    case 24: CCheat::AllCarsAreGreatCheat(); break;
+    case 30: CCheat::FastTimeCheat(); break;
+    case 31: CCheat::SlowTimeCheat(); break;
+    case 32: CCheat::RiotCheat(); break;
+    case 33: CCheat::MayhemCheat(); break;
+    case 34: CCheat::FunhouseCheat(); break;
+    default: break;
+    }
+}
+
+void ModMenuTick()
+{
+    bool godNow = false;
+    bool antiWantedNow = false;
+    ModCmd pending[MOD_CMD_MAX];
+    int count = 0;
+
+    pthread_mutex_lock(&modMutex);
+    godNow = modGodMode;
+    antiWantedNow = modAntiWanted;
+    while (modQueueTail != modQueueHead && count < MOD_CMD_MAX) {
+        pending[count++] = modQueue[modQueueTail];
+        modQueueTail = (modQueueTail + 1) % MOD_CMD_MAX;
+    }
+    pthread_mutex_unlock(&modMutex);
+
+    if (gGameState != GS_PLAYING_GAME)
+        return;
+
+    CPlayerPed *ped = FindPlayerPed();
+    if (ped) {
+        ped->m_nPhysicalFlags.bNotDamagedByBullets = godNow;
+        ped->m_nPhysicalFlags.bNotDamagedByFlames = godNow;
+        ped->m_nPhysicalFlags.bNotDamagedByCollisions = godNow;
+        ped->m_nPhysicalFlags.bNotDamagedByMelee = godNow;
+        ped->m_nPhysicalFlags.bIgnoresExplosions = godNow;
+        if (godNow) {
+            if (ped->m_nHealth < ped->m_nMaxHealth)
+                ped->m_nHealth = ped->m_nMaxHealth;
+            if (ped->m_nArmour < 100.0f)
+                ped->m_nArmour = 100.0f;
+        }
+    }
+
+    if (antiWantedNow) {
+        CWanted *w = FindPlayerWanted(-1);
+        if (w && w->GetWantedLevel() > 0)
+            w->SetWantedLevel(0);
+    }
+
+    for (int i = 0; i < count; i++) {
+        const ModCmd &c = pending[i];
+        switch (c.type) {
+        case MOD_CMD_TELEPORT:
+            ModTeleportPlayer(c.x, c.y, c.z);
+            break;
+        case MOD_CMD_TELEPORT_WAYPOINT: {
+            int blip = FrontEndMenuManager.m_field2c;
+            int idx = blip & 0xFFFF;
+            if (blip >= 0 && idx >= 0 && idx < NUM_RADAR_TRACES) {
+                CVector wp = CRadar::ms_RadarTrace[idx].position;
+                float gz = CWorld::FindGroundZForCoord(wp.x, wp.y);
+                ModTeleportPlayer(wp.x, wp.y, (gz > -100.0f ? gz + 2.0f : 30.0f));
+            }
+            break;
+        }
+        case MOD_CMD_SPAWN_VEHICLE:
+            CCheat::VehicleCheat(c.arg1);
+            break;
+        case MOD_CMD_ACTION:
+            ModProcessAction(c.arg1);
+            break;
+        case MOD_CMD_SET_WANTED: {
+            CWanted *w = FindPlayerWanted(-1);
+            if (w)
+                w->SetWantedLevel(c.arg1);
+            break;
+        }
+        case MOD_CMD_SET_WEATHER:
+            switch (c.arg1) {
+            case 0: CCheat::ExtraSunnyWeatherCheat(); break;
+            case 1: CCheat::SunnyWeatherCheat(); break;
+            case 2: CCheat::CloudyWeatherCheat(); break;
+            case 3: CCheat::RainyWeatherCheat(); break;
+            case 4: CCheat::FoggyWeatherCheat(); break;
+            case 5: CCheat::StormCheat(); break;
+            case 6: CCheat::SandstormCheat(); break;
+            default: break;
+            }
+            break;
+        case MOD_CMD_SET_HOUR:
+            if (c.arg1 >= 0 && c.arg1 <= 23)
+                CClock::SetGameClock((uint8)c.arg1, 0, CClock::ms_nGameClockDays);
+            break;
+        default:
+            break;
+        }
+    }
+}
+}  // namespace
+
+extern "C" __attribute__((visibility("default")))
+void JNICALL Java_com_samodern_android_ModMenuView_nativeTeleport(
+    JNIEnv *, jclass, jfloat x, jfloat y, jfloat z)
+{
+    ModEnqueue(MOD_CMD_TELEPORT, 0, x, y, z);
+}
+
+extern "C" __attribute__((visibility("default")))
+void JNICALL Java_com_samodern_android_ModMenuView_nativeTeleportWaypoint(JNIEnv *, jclass)
+{
+    ModEnqueue(MOD_CMD_TELEPORT_WAYPOINT, 0, 0.0f, 0.0f, 0.0f);
+}
+
+extern "C" __attribute__((visibility("default")))
+void JNICALL Java_com_samodern_android_ModMenuView_nativeSpawnVehicle(JNIEnv *, jclass, jint modelId)
+{
+    ModEnqueue(MOD_CMD_SPAWN_VEHICLE, modelId, 0.0f, 0.0f, 0.0f);
+}
+
+extern "C" __attribute__((visibility("default")))
+void JNICALL Java_com_samodern_android_ModMenuView_nativeAction(JNIEnv *, jclass, jint actionId)
+{
+    ModEnqueue(MOD_CMD_ACTION, actionId, 0.0f, 0.0f, 0.0f);
+}
+
+extern "C" __attribute__((visibility("default")))
+void JNICALL Java_com_samodern_android_ModMenuView_nativeSetGodMode(JNIEnv *, jclass, jboolean enabled)
+{
+    pthread_mutex_lock(&modMutex);
+    modGodMode = (enabled == JNI_TRUE);
+    pthread_mutex_unlock(&modMutex);
+}
+
+extern "C" __attribute__((visibility("default")))
+void JNICALL Java_com_samodern_android_ModMenuView_nativeSetAntiWanted(JNIEnv *, jclass, jboolean enabled)
+{
+    pthread_mutex_lock(&modMutex);
+    modAntiWanted = (enabled == JNI_TRUE);
+    pthread_mutex_unlock(&modMutex);
+}
+
+extern "C" __attribute__((visibility("default")))
+void JNICALL Java_com_samodern_android_ModMenuView_nativeSetWanted(JNIEnv *, jclass, jint level)
+{
+    ModEnqueue(MOD_CMD_SET_WANTED, level, 0.0f, 0.0f, 0.0f);
+}
+
+extern "C" __attribute__((visibility("default")))
+void JNICALL Java_com_samodern_android_ModMenuView_nativeSetWeather(JNIEnv *, jclass, jint weatherId)
+{
+    ModEnqueue(MOD_CMD_SET_WEATHER, weatherId, 0.0f, 0.0f, 0.0f);
+}
+
+extern "C" __attribute__((visibility("default")))
+void JNICALL Java_com_samodern_android_ModMenuView_nativeSetHour(JNIEnv *, jclass, jint hour)
+{
+    ModEnqueue(MOD_CMD_SET_HOUR, hour, 0.0f, 0.0f, 0.0f);
+}
 
 namespace {
 int androidLogPipe[2] = {-1, -1};
@@ -2303,8 +2549,20 @@ int main(int argc, char **argv)
             }
             }
 #if defined(__ANDROID__)
-            // touch is the pad only in play with no menu open (the pause menu is the menu's: touch is the cursor there)
-            PortTouchSetGameplay(gGameState == GS_PLAYING_GAME && !FrontEndMenuManager.m_field5c);
+            {
+                bool cutsceneNow = gGameState == GS_PLAYING_GAME && !FrontEndMenuManager.m_field5c &&
+                                   CCutsceneMgr::IsCutsceneRunning();
+                bool mapNow = FrontEndMenuManager.m_field5c && FrontEndMenuManager.CurrentScreen == SCR_MAP;
+                PortTouchSetCutscene(cutsceneNow);
+                PortTouchSetMapOpen(mapNow);
+                PortTouchSetGameplay(gGameState == GS_PLAYING_GAME && !FrontEndMenuManager.m_field5c && !cutsceneNow);
+                if (PortTouchTakeSkipCutscene() && CCutsceneMgr::IsCutsceneRunning())
+                    CCutsceneMgr::SkipCutscene();
+                if (PortTouchTakeMapBack() && FrontEndMenuManager.m_field5c &&
+                    FrontEndMenuManager.CurrentScreen == SCR_MAP)
+                    FrontEndMenuManager.SwitchToNewScreen(SCREEN_GO_BACK);
+                ModMenuTick();
+            }
 #endif
             bWindowActive = TRUE;
         }
