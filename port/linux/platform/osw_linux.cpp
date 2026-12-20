@@ -50,6 +50,10 @@
 #include "Core/Clock.h"
 #include "Core/player.h"
 #include "Peds/PlayerPed.h"
+#include "Peds/PedIntelligence.h"
+#if defined(__ANDROID__)
+#include "touch_android.h"
+#endif
 #include "Core/Stats.h"
 #include "Control/script.h"
 #include "Control/cheat.h"
@@ -611,8 +615,8 @@ const struct
     // macOS: Metal's (#4680); it has no GL ES, and Vulkan only through MoltenVK
     {"metal", "Metal"},
 #elif defined(__ANDROID__)
-    // Android: GL ES 2 only, so PortSelectDevice auto-skips the desktop selection dialog
     {"gles2", "OpenGL"},
+    {"vulkan", "Vulkan"},
 #else
     {"gles2", "OpenGL"},
     {"vulkan", "Vulkan"},
@@ -794,8 +798,13 @@ bool PortSelectDevice()
     // (sa.ini's) else 800x600, full screen on the desktop as every mode is. The menu's Display Setup still changes
     // them. Linux and Windows, with several renderers, keep the window
     const char *select = getenv("GTASA_PORT_SELECT");
+#if defined(__ANDROID__)
+    bool skip = true;
+    (void)select;
+#else
     bool skip = (select && strcmp(select, "skip") == 0) || dialog.numRenderers <= 1 ||
                 (dialog.skipNextTime && !reason);
+#endif
     if (!skip) {
         // the window waits for the user, which the hang watchdog doesn't count
         PortHangWaitForUser(true);
@@ -1508,6 +1517,16 @@ long DInput8_GetMouseState(DIMOUSESTATE2 *state)
 
     if (!PSMOUSE)
     {
+#if defined(__ANDROID__)
+        float touchDx = 0.0f, touchDy = 0.0f;
+        if (PortTouchTakeCameraDelta(&touchDx, &touchDy))
+        {
+            ZeroMemory(state, 20);
+            state->lX = (LONG)touchDx;
+            state->lY = (LONG)touchDy;
+            return S_OK;
+        }
+#endif
         return 1;
     }
 
@@ -1526,10 +1545,23 @@ long DInput8_GetMouseState(DIMOUSESTATE2 *state)
 
         ZeroMemory(state, 20);
 
-        return PSMOUSE->GetDeviceState(20, state);
+        hr = PSMOUSE->GetDeviceState(20, state);
     }
 
-    return S_OK;
+#if defined(__ANDROID__)
+    {
+        float touchDx = 0.0f, touchDy = 0.0f;
+        if (PortTouchTakeCameraDelta(&touchDx, &touchDy))
+        {
+            state->lX += (LONG)touchDx;
+            state->lY += (LONG)touchDy;
+            if (FAILED(hr))
+                return S_OK;
+        }
+    }
+#endif
+
+    return FAILED(hr) ? hr : S_OK;
 }
 
 void DIReleaseMouse()
@@ -1966,29 +1998,6 @@ void PortTouchSetCutscene(bool active);
 bool PortTouchTakeSkipCutscene();
 void PortTouchSetMapOpen(bool open);
 bool PortTouchTakeMapBack();
-void PortTouchSetScrollList(bool scrolls);
-
-// the frame rate the overlay's counter shows (ModMenuView's pill): frames of the game loop over half a second
-static volatile float gPortFpsValue = 0.0f;
-static void PortFpsFrame()
-{
-    static unsigned int frames = 0;
-    static double windowStart = 0.0;
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    double now = (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
-    if (windowStart == 0.0) {
-        windowStart = now;
-        return;
-    }
-    frames++;
-    double elapsed = now - windowStart;
-    if (elapsed >= 0.5) {
-        gPortFpsValue = (float)((double)frames / elapsed);
-        frames = 0;
-        windowStart = now;
-    }
-}
 
 // ---- Android ImGui-style Mod Menu backend (thread-safe queue executed on the game thread) ----
 namespace {
@@ -2166,12 +2175,6 @@ void ModMenuTick()
     }
 }
 }  // namespace
-
-extern "C" __attribute__((visibility("default")))
-jfloat JNICALL Java_com_samodern_android_ModMenuView_nativeGetFps(JNIEnv *, jclass)
-{
-    return (jfloat)gPortFpsValue;
-}
 
 extern "C" __attribute__((visibility("default")))
 void JNICALL Java_com_samodern_android_ModMenuView_nativeTeleport(
@@ -2586,19 +2589,34 @@ int main(int argc, char **argv)
                 bool mapNow = FrontEndMenuManager.m_field5c && (&FrontEndMenuManager.m_field15f)[-2] == SCR_MAP;
                 PortTouchSetCutscene(cutsceneNow);
                 PortTouchSetMapOpen(mapNow);
-                {
-                    int menuScreen = (int)(&FrontEndMenuManager.m_field15f)[-2];  // CurrentScreen
-                    PortTouchSetScrollList(FrontEndMenuManager.m_field5c &&
-                                           (menuScreen == SCR_LOADGAME || menuScreen == SCR_DELETEGAME ||
-                                            menuScreen == SCR_SAVEGAMELIST || menuScreen == SCR_CONTROLLER_REDEFINE));
+                bool playingNow = gGameState == GS_PLAYING_GAME && !FrontEndMenuManager.m_field5c && !cutsceneNow;
+                PortTouchSetGameplay(playingNow);
+                if (playingNow) {
+                    CPlayerPed *touchPed = FindPlayerPed();
+                    int touchCtx = 0;
+                    if (touchPed) {
+                        if (touchPed->m_nPedFlags.bInVehicle)
+                            touchCtx |= TOUCH_CTX_VEHICLE;
+                        if (touchPed->GetPedIntelligence() && touchPed->GetPedIntelligence()->GetTaskSwim() != NULL)
+                            touchCtx |= TOUCH_CTX_WATER;
+                        CWeapon *curWep = touchPed->GetWeapon();
+                        int touchWepType = curWep ? (int)curWep->GetWeaponType() : 0;
+                        if (touchWepType != WEAPONTYPE_UNARMED)
+                            touchCtx |= TOUCH_CTX_WEAPON;
+                        for (int ws = 1; ws < NUM_WEAPON_SLOTS; ws++) {
+                            if (touchPed->m_WeaponSlots[ws].GetWeaponType() != WEAPONTYPE_UNARMED) {
+                                touchCtx |= TOUCH_CTX_HAS_ANY_WEAPON;
+                                break;
+                            }
+                        }
+                    }
+                    PortTouchSetContext(touchCtx, touchPed && touchPed->GetWeapon() ? (int)touchPed->GetWeapon()->GetWeaponType() : 0);
                 }
-                PortTouchSetGameplay(gGameState == GS_PLAYING_GAME && !FrontEndMenuManager.m_field5c && !cutsceneNow);
                 if (PortTouchTakeSkipCutscene() && CCutsceneMgr::IsCutsceneRunning())
                     CCutsceneMgr::SkipCutscene();
                 if (PortTouchTakeMapBack() && FrontEndMenuManager.m_field5c &&
                     (&FrontEndMenuManager.m_field15f)[-2] == SCR_MAP)
                     FrontEndMenuManager.SwitchToNewScreen(SCREEN_GO_BACK);
-                PortFpsFrame();
                 ModMenuTick();
             }
 #endif
