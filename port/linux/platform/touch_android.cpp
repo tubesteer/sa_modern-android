@@ -54,7 +54,7 @@ const float STICK_DEADZONE = 0.06f;      // crisp response without jitter
 const float DOUBLE_TAP_WINDOW = 0.33f;   // WidgetRegionMove::IsDoubleTapped()
 const float LOOK_BACK_HOLD = 0.50f;      // WidgetRegionLook::Update() hold duration
 const float LOOK_BACK_MOVE_TOL = 0.035f; // max drift (in window heights) while holding for look-back
-const float CAM_DELTA_SCALE = 1.0f;      // raw pixel delta mapped cleanly into DirectInput mouse
+const float CAM_DELTA_SCALE = 4.2f;      // raw pixel delta mapped cleanly into DirectInput mouse
 const float CAM_DELTA_CLAMP = 128.0f;    // matches WidgetRegionLook +/- 128 clamp
 
 const int MAX_FINGERS = 10;
@@ -79,6 +79,12 @@ bool cutsceneActive;
 bool skipCutscenePending;
 bool mapOpen;
 bool mapBackPending;
+bool mapTapTracking;
+SDL_FingerID mapTapFingerId;
+float mapTapStartX, mapTapStartY;
+bool mapTapMoved;
+int mapTapCount;
+int mapRightClickFrames;
 bool scrollListOpen;
 int contextFlags = 0;
 int activeWeaponType = 0;
@@ -663,9 +669,43 @@ bool PortTouchHandleOverlayEvent(const SDL_Event *event, int width, int height)
     }
 
     if (mapOpen) {
-        if (event->type == SDL_FINGERDOWN && HitMapBack(px, py, width, height)) {
-            mapBackPending = true;
-            return true;
+        if (event->type == SDL_FINGERDOWN) {
+            if (HitMapBack(px, py, width, height)) {
+                mapBackPending = true;
+                mapTapTracking = false;
+                return true;
+            }
+            mapTapCount++;
+            if (mapTapCount == 1) {
+                mapTapTracking = true;
+                mapTapFingerId = event->tfinger.fingerId;
+                mapTapStartX = px;
+                mapTapStartY = py;
+                mapTapMoved = false;
+            } else {
+                // Multi-touch (pinch zoom): cancel single-tap waypoint
+                mapTapTracking = false;
+            }
+            return false;
+        }
+        if (event->type == SDL_FINGERMOTION && mapTapTracking && event->tfinger.fingerId == mapTapFingerId) {
+            float dx = px - mapTapStartX;
+            float dy = py - mapTapStartY;
+            if (dx * dx + dy * dy > 18.0f * 18.0f)
+                mapTapMoved = true;
+            return false;
+        }
+        if (event->type == SDL_FINGERUP) {
+            if (mapTapCount > 0)
+                mapTapCount--;
+            if (mapTapTracking && event->tfinger.fingerId == mapTapFingerId) {
+                if (!mapTapMoved) {
+                    // Single tap on map -> toggle waypoint (right mouse click in PC GTA SA)
+                    mapRightClickFrames = 2;
+                }
+                mapTapTracking = false;
+            }
+            return false;
         }
         return false;
     }
@@ -708,8 +748,12 @@ void PortTouchSetMapOpen(bool open)
     if (mapOpen == open)
         return;
     mapOpen = open;
-    if (!open)
+    if (!open) {
         mapBackPending = false;
+        mapTapTracking = false;
+        mapTapCount = 0;
+        mapRightClickFrames = 0;
+    }
 }
 
 bool PortTouchIsMapOpen()
@@ -725,6 +769,14 @@ void PortTouchSetScrollList(bool open)
 bool PortTouchIsScrollList()
 {
     return scrollListOpen;
+}
+
+bool PortTouchTakeMapRightClick()
+{
+    if (mapRightClickFrames <= 0)
+        return false;
+    mapRightClickFrames--;
+    return true;
 }
 
 bool PortTouchTakeMapBack()

@@ -391,25 +391,29 @@ public class TouchOverlayView extends View {
         textPaint.setTextSize(hh * 0.62f);
         Paint.FontMetrics fm = textPaint.getFontMetrics();
         float baseline = cy - (fm.ascent + fm.descent) * 0.5f;
-        canvas.drawText("KEMBALI", cx + hw * 0.16f, baseline, textPaint);
+        canvas.drawText("RESUME", cx + hw * 0.16f, baseline, textPaint);
         restoreDefaultPaints();
     }
 
     private void drawMapZoomHint(Canvas canvas, int w, int h) {
-        float cx = w * 0.5f;
-        float cy = h - 0.055f * h;
-        float hw = 0.21f * h;
-        float hh = 0.032f * h;
+        float cx = w - 0.27f * h;
+        float cy = 0.095f * h;
+        float hw = 0.24f * h;
+        float hh = 0.038f * h;
 
         rect.set(cx - hw, cy - hh, cx + hw, cy + hh);
-        fillPaint.setColor(Color.argb(135, 15, 23, 42));
+        fillPaint.setColor(Color.argb(185, 15, 23, 42));
         canvas.drawRoundRect(rect, hh, hh, fillPaint);
 
-        textPaint.setColor(Color.argb(220, 226, 232, 240));
-        textPaint.setTextSize(hh * 0.92f);
+        strokePaint.setColor(Color.argb(120, 245, 158, 11));
+        strokePaint.setStrokeWidth(2f);
+        canvas.drawRoundRect(rect, hh, hh, strokePaint);
+
+        textPaint.setColor(Color.argb(235, 241, 245, 249));
+        textPaint.setTextSize(hh * 0.72f);
         Paint.FontMetrics fm = textPaint.getFontMetrics();
         float baseline = cy - (fm.ascent + fm.descent) * 0.5f;
-        canvas.drawText("Cubitan 2 jari untuk Zoom", cx, baseline, textPaint);
+        canvas.drawText("Tap: Tandai • Cubit: Zoom", cx, baseline, textPaint);
         restoreDefaultPaints();
     }
 

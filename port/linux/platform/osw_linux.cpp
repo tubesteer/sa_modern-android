@@ -1550,6 +1550,9 @@ long DInput8_GetMouseState(DIMOUSESTATE2 *state)
 
 #if defined(__ANDROID__)
     {
+        bool mapRightClick = PortTouchTakeMapRightClick();
+        if (mapRightClick)
+            state->rgbButtons[1] = 0x80;
         float touchDx = 0.0f, touchDy = 0.0f;
         if (PortTouchTakeCameraDelta(&touchDx, &touchDy))
         {
@@ -1558,6 +1561,8 @@ long DInput8_GetMouseState(DIMOUSESTATE2 *state)
             if (FAILED(hr))
                 return S_OK;
         }
+        if (mapRightClick && FAILED(hr))
+            return S_OK;
     }
 #endif
 
@@ -2615,7 +2620,7 @@ int main(int argc, char **argv)
                 if (PortTouchTakeSkipCutscene() && CCutsceneMgr::IsCutsceneRunning())
                     CCutsceneMgr::SkipCutscene();
                 if (PortTouchTakeMapBack() && FrontEndMenuManager.m_field5c) {
-                    FrontEndMenuManager.SwitchToNewScreen(SCREEN_GO_BACK);
+                    FrontEndMenuManager.m_field5c = false;
                 }
                 ModMenuTick();
             }

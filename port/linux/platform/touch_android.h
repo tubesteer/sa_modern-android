@@ -42,6 +42,7 @@ bool PortTouchTakeSkipCutscene();
 void PortTouchSetMapOpen(bool open);
 bool PortTouchIsMapOpen();
 bool PortTouchTakeMapBack();
+bool PortTouchTakeMapRightClick();
 
 void PortTouchSetScrollList(bool open);
 bool PortTouchIsScrollList();
