@@ -56,6 +56,10 @@ void PortTouchSetMapOpen(bool open);
 bool PortTouchIsMapOpen();
 bool PortTouchTakeMapBack();
 
+// True while a finger is dragging the camera, and for a moment after: the follow camera's swing back behind the walking
+// player (CCam::Process_FollowPed_SA) is held off meanwhile, so the swipe turns the camera while CJ walks.
+bool PortTouchCameraActive();
+
 // True on the menu screens that scroll with a finger drag (the save/load/delete lists, the controls list): a vertical
 // drag there is the mouse wheel, and a tap on a row is made when the finger lifts.
 void PortTouchSetScrollList(bool scrolls);

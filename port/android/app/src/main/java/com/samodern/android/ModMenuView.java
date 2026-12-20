@@ -46,9 +46,10 @@ public class ModMenuView extends FrameLayout {
         setClickable(false);
         setFocusable(false);
 
-        // Floating collapsed pill button ("MOD")
+        // Floating collapsed pill: the FPS counter, and the button that opens the panel
         floatingPill = new TextView(context);
-        floatingPill.setText("MOD");
+        floatingPill.setText("-- FPS");
+        floatingPill.setMinWidth(dp(78));
         floatingPill.setTextColor(COL_TEXT);
         floatingPill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         floatingPill.setTypeface(Typeface.DEFAULT_BOLD);
@@ -559,6 +560,31 @@ public class ModMenuView extends FrameLayout {
         return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()));
     }
 
+    private final Runnable fpsTick = new Runnable() {
+        @Override
+        public void run() {
+            try {
+                float fps = nativeGetFps();
+                floatingPill.setText(fps > 0.0f ? String.format(java.util.Locale.US, "%d FPS", Math.round(fps)) : "-- FPS");
+            } catch (UnsatisfiedLinkError ignored) {
+                floatingPill.setText("-- FPS");
+            }
+            postDelayed(this, 500);
+        }
+    };
+
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        post(fpsTick);
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        removeCallbacks(fpsTick);
+        super.onDetachedFromWindow();
+    }
+
     private void toast(String msg) {
         Toast.makeText(getContext(), msg, Toast.LENGTH_SHORT).show();
     }
@@ -591,6 +617,7 @@ public class ModMenuView extends FrameLayout {
         toast("Cuaca: " + name);
     }
 
+    private static native float nativeGetFps();
     private static native void nativeTeleport(float x, float y, float z);
     private static native void nativeTeleportWaypoint();
     private static native void nativeSpawnVehicle(int modelId);

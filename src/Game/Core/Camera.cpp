@@ -56,6 +56,9 @@
 #include "../Ragdoll/IKChain.h"
 #include "../Renderer/PostEffects.h"
 #include "../Animation/CutsceneMgr.h"
+#if defined(__ANDROID__)
+bool PortTouchCameraActive();  // port/linux/platform/touch_android.cpp
+#endif
 #include "../Renderer/Shadows.h"
 #include "../Renderer/color.h"
 #include "../Renderer/mblur.h"
@@ -11840,6 +11843,14 @@ void CCam::Process_FollowPed_SA(const CVector &ThisCamsTarget, float TargetOrien
         else if (fTargetDiff < -fDiffCap)
             fTargetDiff = -fDiffCap;
     }
+
+#if defined(__ANDROID__)
+    // A swipe on the touch screen turns the camera while CJ walks, as in GTA SA Android. PC's pad can't: the swing
+    // back behind the walking player (above) takes the turn back each frame, since the stick only adds to it. While a
+    // finger drives the camera (and a moment after), the swing is off; it goes on again when the finger has been up
+    if (PortTouchCameraActive())
+        fTargetDiff = 0.0f;
+#endif
 
     fTargetBeta += fTargetDiff;
 

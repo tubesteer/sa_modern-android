@@ -1968,6 +1968,28 @@ void PortTouchSetMapOpen(bool open);
 bool PortTouchTakeMapBack();
 void PortTouchSetScrollList(bool scrolls);
 
+// the frame rate the overlay's counter shows (ModMenuView's pill): frames of the game loop over half a second
+static volatile float gPortFpsValue = 0.0f;
+static void PortFpsFrame()
+{
+    static unsigned int frames = 0;
+    static double windowStart = 0.0;
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    double now = (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
+    if (windowStart == 0.0) {
+        windowStart = now;
+        return;
+    }
+    frames++;
+    double elapsed = now - windowStart;
+    if (elapsed >= 0.5) {
+        gPortFpsValue = (float)((double)frames / elapsed);
+        frames = 0;
+        windowStart = now;
+    }
+}
+
 // ---- Android ImGui-style Mod Menu backend (thread-safe queue executed on the game thread) ----
 namespace {
 pthread_mutex_t modMutex = PTHREAD_MUTEX_INITIALIZER;
@@ -2144,6 +2166,12 @@ void ModMenuTick()
     }
 }
 }  // namespace
+
+extern "C" __attribute__((visibility("default")))
+jfloat JNICALL Java_com_samodern_android_ModMenuView_nativeGetFps(JNIEnv *, jclass)
+{
+    return (jfloat)gPortFpsValue;
+}
 
 extern "C" __attribute__((visibility("default")))
 void JNICALL Java_com_samodern_android_ModMenuView_nativeTeleport(
@@ -2570,6 +2598,7 @@ int main(int argc, char **argv)
                 if (PortTouchTakeMapBack() && FrontEndMenuManager.m_field5c &&
                     (&FrontEndMenuManager.m_field15f)[-2] == SCR_MAP)
                     FrontEndMenuManager.SwitchToNewScreen(SCREEN_GO_BACK);
+                PortFpsFrame();
                 ModMenuTick();
             }
 #endif

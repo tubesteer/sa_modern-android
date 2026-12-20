@@ -83,6 +83,8 @@ int lastButton[SDL_CONTROLLER_BUTTON_DPAD_RIGHT + 1];
 float smoothCamX = 0.0f, smoothCamY = 0.0f;
 float smoothLeftX = 0.0f, smoothLeftY = 0.0f;
 double lastApplyTime = 0.0;
+double cameraHoldUntil = 0.0;
+const double CAMERA_HOLD_SECONDS = 1.2;  // the swing stays off this long after the last swipe
 
 double NowSeconds()
 {
@@ -266,6 +268,9 @@ void Apply()
         targetCamX = ApplyCurve(CAMERA_SIGN_X * (cameraX * scale) / full);
         targetCamY = ApplyCurve(CAMERA_SIGN_Y * (cameraY * scale) / full);
     }
+
+    if (camMoving)
+        cameraHoldUntil = now + CAMERA_HOLD_SECONDS;
 
     float camAlpha = 1.0f - expf(-(camMoving ? CAMERA_SMOOTH_ON : CAMERA_SMOOTH_OFF) * dt);
     smoothCamX += (targetCamX - smoothCamX) * camAlpha;
@@ -517,6 +522,17 @@ void PortTouchSetMapOpen(bool open)
 bool PortTouchIsMapOpen()
 {
     return mapOpen;
+}
+
+bool PortTouchCameraActive()
+{
+    if (!pad || !gameplay)
+        return false;
+    for (int i = 0; i < MAX_FINGERS; i++) {
+        if (fingers[i].used && fingers[i].control == CAMERA)
+            return true;
+    }
+    return NowSeconds() < cameraHoldUntil;
 }
 
 void PortTouchSetScrollList(bool scrolls)
