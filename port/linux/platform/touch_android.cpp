@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 namespace {
 
@@ -46,9 +47,14 @@ const int NUM_CONTROLS = sizeof(controls) / sizeof(controls[0]);
 const float STICK_REACH = 1.6f;    // a finger starting this many radii from the stick's centre takes it
 const float BUTTON_REACH = 1.3f;   // and this many from a button's
 const float DEADZONE = 0.10f;      // of the stick's travel
-const float CAMERA_FROM = 0.30f;   // a finger starting right of this fraction of the width, on no control, is the camera
-const float CAMERA_FULL = 0.020f;  // the camera stick's full deflection: a drag this fraction of the height in one frame
-const float CAMERA_SIGN_X = 1.0f;  // -1 to turn the other way
+const float CAMERA_FROM = 0.30f;      // a finger starting right of this fraction of the width, on no control, is the camera
+const float CAMERA_FULL = 0.036f;      // the camera stick's full deflection in window heights per 60 Hz frame
+const float CAMERA_DEADZONE = 0.0012f; // anti-jitter threshold in window heights
+const float CAMERA_CURVE = 1.35f;      // non-linear feel: fine slow aim, fast swipe turn
+const float CAMERA_SMOOTH_ON = 26.0f;  // responsive tracking while dragging
+const float CAMERA_SMOOTH_OFF = 18.0f; // smooth decay between touch samples / lift
+const float STICK_SMOOTH = 30.0f;      // light thumb-jitter filter on left stick
+const float CAMERA_SIGN_X = 1.0f;      // -1 to turn the other way
 const float CAMERA_SIGN_Y = 1.0f;
 
 const int MAX_FINGERS = 10;
@@ -73,6 +79,26 @@ Finger fingers[MAX_FINGERS];
 int windowW = 1, windowH = 1;
 int lastAxis[SDL_CONTROLLER_AXIS_MAX];
 int lastButton[SDL_CONTROLLER_BUTTON_DPAD_RIGHT + 1];
+float smoothCamX = 0.0f, smoothCamY = 0.0f;
+float smoothLeftX = 0.0f, smoothLeftY = 0.0f;
+double lastApplyTime = 0.0;
+
+double NowSeconds()
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
+}
+
+float ApplyCurve(float raw)
+{
+    float mag = fabsf(raw);
+    if (mag < 0.0001f)
+        return 0.0f;
+    if (mag > 1.0f) mag = 1.0f;
+    float curved = powf(mag, CAMERA_CURVE);
+    return raw < 0.0f ? -curved : curved;
+}
 
 // Overlay pill geometry in window-height units (mirrored in TouchOverlayView.java)
 // Cutscene SKIP pill (bottom-right)
@@ -221,11 +247,45 @@ void Apply()
                 down[finger.control] = true;
         }
     }
-    float full = CAMERA_FULL * windowH;
-    SetAxis(SDL_CONTROLLER_AXIS_LEFTX, ToAxis(leftX));
-    SetAxis(SDL_CONTROLLER_AXIS_LEFTY, ToAxis(leftY));
-    SetAxis(SDL_CONTROLLER_AXIS_RIGHTX, ToAxis(CAMERA_SIGN_X * cameraX / full));
-    SetAxis(SDL_CONTROLLER_AXIS_RIGHTY, ToAxis(CAMERA_SIGN_Y * cameraY / full));
+    double now = NowSeconds();
+    float dt = (lastApplyTime > 0.0) ? (float)(now - lastApplyTime) : (1.0f / 60.0f);
+    lastApplyTime = now;
+    dt = Clamp(dt, 0.001f, 0.050f);
+
+    float deadPx = CAMERA_DEADZONE * windowH;
+    float camLen = sqrtf(cameraX * cameraX + cameraY * cameraY);
+    bool camMoving = false;
+    float targetCamX = 0.0f, targetCamY = 0.0f;
+    if (camLen > deadPx) {
+        camMoving = true;
+        float scale = (camLen - deadPx) / camLen;
+        float full = CAMERA_FULL * windowH * (dt * 60.0f);
+        if (full < 1.0f)
+            full = 1.0f;
+        targetCamX = ApplyCurve(CAMERA_SIGN_X * (cameraX * scale) / full);
+        targetCamY = ApplyCurve(CAMERA_SIGN_Y * (cameraY * scale) / full);
+    }
+
+    float camAlpha = 1.0f - expf(-(camMoving ? CAMERA_SMOOTH_ON : CAMERA_SMOOTH_OFF) * dt);
+    smoothCamX += (targetCamX - smoothCamX) * camAlpha;
+    smoothCamY += (targetCamY - smoothCamY) * camAlpha;
+    if (!camMoving && fabsf(smoothCamX) < 0.008f)
+        smoothCamX = 0.0f;
+    if (!camMoving && fabsf(smoothCamY) < 0.008f)
+        smoothCamY = 0.0f;
+
+    float stickAlpha = 1.0f - expf(-STICK_SMOOTH * dt);
+    smoothLeftX += (leftX - smoothLeftX) * stickAlpha;
+    smoothLeftY += (leftY - smoothLeftY) * stickAlpha;
+    if (leftX == 0.0f && fabsf(smoothLeftX) < 0.01f)
+        smoothLeftX = 0.0f;
+    if (leftY == 0.0f && fabsf(smoothLeftY) < 0.01f)
+        smoothLeftY = 0.0f;
+
+    SetAxis(SDL_CONTROLLER_AXIS_LEFTX, ToAxis(smoothLeftX));
+    SetAxis(SDL_CONTROLLER_AXIS_LEFTY, ToAxis(smoothLeftY));
+    SetAxis(SDL_CONTROLLER_AXIS_RIGHTX, ToAxis(smoothCamX));
+    SetAxis(SDL_CONTROLLER_AXIS_RIGHTY, ToAxis(smoothCamY));
     int buttons[SDL_CONTROLLER_BUTTON_DPAD_RIGHT + 1];
     memset(buttons, 0, sizeof(buttons));
     int triggerLeft = 0, triggerRight = 0;
@@ -381,6 +441,10 @@ void PortTouchEndOfEvents()
 void PortTouchReleaseAll()
 {
     memset(fingers, 0, sizeof(fingers));
+    smoothCamX = 0.0f;
+    smoothCamY = 0.0f;
+    smoothLeftX = 0.0f;
+    smoothLeftY = 0.0f;
     Apply();
 }
 
