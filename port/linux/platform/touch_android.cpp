@@ -528,6 +528,15 @@ void PortTouchSetContext(int flags, int weaponType)
     activeWeaponType = weaponType;
 }
 
+bool PortTouchCameraActive()
+{
+    for (int i = 0; i < MAX_FINGERS; i++) {
+        if (fingers[i].used && fingers[i].control == CAMERA)
+            return true;
+    }
+    return false;
+}
+
 bool PortTouchTakeCameraDelta(float *dx, float *dy)
 {
     if (pendingCamDx == 0.0f && pendingCamDy == 0.0f)

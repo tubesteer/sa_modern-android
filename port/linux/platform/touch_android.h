@@ -33,6 +33,7 @@ bool PortTouchIsGameplay();
 
 void PortTouchSetContext(int flags, int weaponType);
 bool PortTouchTakeCameraDelta(float *dx, float *dy);
+bool PortTouchCameraActive();
 
 void PortTouchSetCutscene(bool active);
 bool PortTouchIsCutscene();
