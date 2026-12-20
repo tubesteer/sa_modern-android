@@ -29,8 +29,11 @@ android {
         externalNativeBuild {
             cmake {
                 arguments(
+                    // the port has no optimisation flags of its own: it takes them from the build type. Gradle's debug
+                    // variant builds native code at -O0, which is what held the game to ~20 fps
+                    "-DCMAKE_BUILD_TYPE=RelWithDebInfo",
                     "-DGTASA_PORT_ARCH=aarch64",
-                    "-DGTASA_PORT_VULKAN=on",
+                    "-DGTASA_PORT_VULKAN=off",
                     "-DGTASA_PORT_MOVIES=null",
                     "-DGTASA_PORT_USERTRACKS=null",
                     "-DGTASA_PORT_AUDIO=null",
@@ -47,6 +50,8 @@ android {
     buildTypes {
         release {
             minifyEnabled false
+            // installable without a keystore of your own: signed with the debug key
+            signingConfig signingConfigs.debug
         }
     }
 
