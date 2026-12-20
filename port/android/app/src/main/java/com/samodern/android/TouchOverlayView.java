@@ -1,35 +1,45 @@
 package com.samodern.android;
 
 import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffColorFilter;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.view.MotionEvent;
 import android.view.View;
 
+import java.util.HashMap;
+import java.util.Map;
+
 public class TouchOverlayView extends View {
     private static final int MAX_CONTROLS = 16;
-    private static final int STRIDE = 8; // kind, anchorRight, x, y, r, pressed, knobX, knobY
+    private static final int STRIDE = 8;
 
     private final float[] data = new float[MAX_CONTROLS * STRIDE];
     private final String[] labels = new String[MAX_CONTROLS];
+    private final Map<String, Bitmap> icons = new HashMap<>();
 
     private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint fillPressedPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint strokePressedPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint tickPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint knobFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint knobStrokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint glowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint bitmapPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+    private final Paint bitmapPressedPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final Paint iconStrokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint iconFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path = new Path();
     private final RectF rect = new RectF();
 
+    private Bitmap stickRing;
+    private Bitmap stickNub;
     private boolean librariesReady = false;
 
     public TouchOverlayView(Context context) {
@@ -39,30 +49,27 @@ public class TouchOverlayView extends View {
         setFocusable(false);
 
         fillPaint.setStyle(Paint.Style.FILL);
-        fillPaint.setColor(Color.argb(82, 12, 18, 26));
+        fillPaint.setColor(Color.argb(90, 10, 14, 22));
 
         fillPressedPaint.setStyle(Paint.Style.FILL);
-        fillPressedPaint.setColor(Color.argb(135, 245, 158, 11));
+        fillPressedPaint.setColor(Color.argb(145, 245, 158, 11));
 
         strokePaint.setStyle(Paint.Style.STROKE);
-        strokePaint.setColor(Color.argb(165, 241, 245, 249));
-        strokePaint.setStrokeWidth(3f);
+        strokePaint.setColor(Color.argb(145, 226, 232, 240));
+        strokePaint.setStrokeWidth(2.6f);
 
         strokePressedPaint.setStyle(Paint.Style.STROKE);
         strokePressedPaint.setColor(Color.argb(245, 251, 191, 36));
-        strokePressedPaint.setStrokeWidth(4.5f);
+        strokePressedPaint.setStrokeWidth(4.0f);
 
-        tickPaint.setStyle(Paint.Style.STROKE);
-        tickPaint.setColor(Color.argb(80, 241, 245, 249));
-        tickPaint.setStrokeWidth(2f);
-        tickPaint.setStrokeCap(Paint.Cap.ROUND);
+        glowPaint.setStyle(Paint.Style.STROKE);
+        glowPaint.setColor(Color.argb(90, 251, 191, 36));
+        glowPaint.setStrokeWidth(8f);
 
-        knobFillPaint.setStyle(Paint.Style.FILL);
-        knobFillPaint.setColor(Color.argb(130, 241, 245, 249));
-
-        knobStrokePaint.setStyle(Paint.Style.STROKE);
-        knobStrokePaint.setColor(Color.argb(220, 255, 255, 255));
-        knobStrokePaint.setStrokeWidth(3f);
+        bitmapPaint.setAlpha(228);
+        bitmapPressedPaint.setAlpha(255);
+        bitmapPressedPaint.setColorFilter(
+            new PorterDuffColorFilter(Color.argb(255, 254, 240, 138), PorterDuff.Mode.SRC_ATOP));
 
         iconStrokePaint.setStyle(Paint.Style.STROKE);
         iconStrokePaint.setStrokeCap(Paint.Cap.ROUND);
@@ -70,8 +77,42 @@ public class TouchOverlayView extends View {
 
         iconFillPaint.setStyle(Paint.Style.FILL);
 
-        textPaint.setTypeface(Typeface.DEFAULT_BOLD);
+        textPaint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
         textPaint.setTextAlign(Paint.Align.CENTER);
+
+        loadIcons(context);
+    }
+
+    private void loadIcons(Context context) {
+        loadIcon(context, "FIRE", R.drawable.ctrl_fire);
+        loadIcon(context, "RUN", R.drawable.ctrl_run);
+        loadIcon(context, "ENTER", R.drawable.ctrl_enter);
+        loadIcon(context, "VIEW", R.drawable.ctrl_cam);
+        loadIcon(context, "R1", R.drawable.ctrl_lockon);
+        loadIcon(context, "L1", R.drawable.ctrl_horn);
+        loadIcon(context, "R2", R.drawable.ctrl_gas);
+        loadIcon(context, "L2", R.drawable.ctrl_brake);
+        loadIcon(context, "CROUCH", R.drawable.ctrl_crouch);
+        loadIcon(context, "PUNCH", R.drawable.ctrl_punch);
+        loadIcon(context, "NITRO", R.drawable.ctrl_nitro);
+        loadIcon(context, "SWAP", R.drawable.ctrl_swapgun);
+        stickRing = decodeSafe(context, R.drawable.ctrl_stick_ring);
+        stickNub = decodeSafe(context, R.drawable.ctrl_stick_nub);
+    }
+
+    private void loadIcon(Context context, String key, int resId) {
+        Bitmap bmp = decodeSafe(context, resId);
+        if (bmp != null) {
+            icons.put(key, bmp);
+        }
+    }
+
+    private Bitmap decodeSafe(Context context, int resId) {
+        try {
+            return BitmapFactory.decodeResource(context.getResources(), resId);
+        } catch (Throwable ignored) {
+            return null;
+        }
     }
 
     public void setLibrariesReady(boolean ready) {
@@ -81,7 +122,6 @@ public class TouchOverlayView extends View {
 
     @Override
     public boolean onTouchEvent(MotionEvent event) {
-        // Draw-only overlay: all touch events pass straight to SDLActivity / touch_android.cpp
         return false;
     }
 
@@ -151,191 +191,120 @@ public class TouchOverlayView extends View {
     }
 
     private void drawStick(Canvas canvas, float cx, float cy, float r, boolean pressed, float knobX, float knobY) {
-        // Outer base
+        if (pressed) {
+            canvas.drawCircle(cx, cy, r + 2f, glowPaint);
+        }
         canvas.drawCircle(cx, cy, r, fillPaint);
-        canvas.drawCircle(cx, cy, r, pressed ? strokePressedPaint : strokePaint);
 
-        // Inner guide ring + subtle cardinal ticks
-        canvas.drawCircle(cx, cy, r * 0.52f, tickPaint);
-        float tIn = r * 0.72f;
-        float tOut = r * 0.88f;
-        canvas.drawLine(cx, cy - tOut, cx, cy - tIn, tickPaint);
-        canvas.drawLine(cx, cy + tIn, cx, cy + tOut, tickPaint);
-        canvas.drawLine(cx - tOut, cy, cx - tIn, cy, tickPaint);
-        canvas.drawLine(cx + tIn, cy, cx + tOut, cy, tickPaint);
+        if (stickRing != null) {
+            rect.set(cx - r * 0.96f, cy - r * 0.96f, cx + r * 0.96f, cy + r * 0.96f);
+            canvas.drawBitmap(stickRing, null, rect, pressed ? bitmapPressedPaint : bitmapPaint);
+        } else {
+            canvas.drawCircle(cx, cy, r, pressed ? strokePressedPaint : strokePaint);
+        }
 
-        // Movable thumb knob
         float kx = cx + knobX * r * 0.62f;
         float ky = cy + knobY * r * 0.62f;
         float kr = r * 0.34f;
-        canvas.drawCircle(kx, ky, kr, pressed ? fillPressedPaint : knobFillPaint);
-        canvas.drawCircle(kx, ky, kr, pressed ? strokePressedPaint : knobStrokePaint);
-        canvas.drawCircle(kx, ky, kr * 0.35f, tickPaint);
+        if (stickNub != null) {
+            rect.set(kx - kr, ky - kr, kx + kr, ky + kr);
+            canvas.drawBitmap(stickNub, null, rect, pressed ? bitmapPressedPaint : bitmapPaint);
+        } else {
+            canvas.drawCircle(kx, ky, kr, pressed ? fillPressedPaint : fillPaint);
+            canvas.drawCircle(kx, ky, kr, pressed ? strokePressedPaint : strokePaint);
+        }
     }
 
     private void drawButton(Canvas canvas, float cx, float cy, float r, boolean pressed, String label) {
+        if (pressed) {
+            canvas.drawCircle(cx, cy, r + 2f, glowPaint);
+        }
         canvas.drawCircle(cx, cy, r, pressed ? fillPressedPaint : fillPaint);
         canvas.drawCircle(cx, cy, r, pressed ? strokePressedPaint : strokePaint);
-
-        int fg = pressed ? Color.argb(255, 17, 22, 30) : Color.argb(235, 241, 245, 249);
-        iconStrokePaint.setColor(fg);
-        iconFillPaint.setColor(fg);
-        iconStrokePaint.setStrokeWidth(Math.max(3f, r * 0.095f));
-        textPaint.setColor(fg);
 
         if (label == null) {
             return;
         }
 
-        if ("FIRE".equals(label)) {
-            // Crosshair reticle
-            float ring = r * 0.38f;
-            canvas.drawCircle(cx, cy, ring, iconStrokePaint);
-            canvas.drawCircle(cx, cy, r * 0.09f, iconFillPaint);
-            float inner = r * 0.24f;
-            float outer = r * 0.56f;
-            canvas.drawLine(cx, cy - outer, cx, cy - inner, iconStrokePaint);
-            canvas.drawLine(cx, cy + inner, cx, cy + outer, iconStrokePaint);
-            canvas.drawLine(cx - outer, cy, cx - inner, cy, iconStrokePaint);
-            canvas.drawLine(cx + inner, cy, cx + outer, cy, iconStrokePaint);
-        } else if ("JUMP".equals(label)) {
-            // Upward jump arrow with ground bar
-            path.reset();
-            path.moveTo(cx - r * 0.30f, cy - r * 0.02f);
-            path.lineTo(cx, cy - r * 0.36f);
-            path.lineTo(cx + r * 0.30f, cy - r * 0.02f);
-            canvas.drawPath(path, iconStrokePaint);
-            canvas.drawLine(cx, cy - r * 0.34f, cx, cy + r * 0.24f, iconStrokePaint);
-            canvas.drawLine(cx - r * 0.30f, cy + r * 0.36f, cx + r * 0.30f, cy + r * 0.36f, iconStrokePaint);
-        } else if ("RUN".equals(label)) {
-            // Double forward sprint chevrons
-            float h = r * 0.28f;
-            path.reset();
-            path.moveTo(cx - r * 0.34f, cy - h);
-            path.lineTo(cx - r * 0.06f, cy);
-            path.lineTo(cx - r * 0.34f, cy + h);
-            path.moveTo(cx + r * 0.02f, cy - h);
-            path.lineTo(cx + r * 0.30f, cy);
-            path.lineTo(cx + r * 0.02f, cy + h);
-            canvas.drawPath(path, iconStrokePaint);
-        } else if ("ENTER".equals(label)) {
-            // Door frame + enter arrow
-            rect.set(cx - r * 0.34f, cy - r * 0.36f, cx + r * 0.16f, cy + r * 0.36f);
-            path.reset();
-            path.moveTo(rect.left + r * 0.12f, rect.top);
-            path.lineTo(rect.right, rect.top);
-            path.lineTo(rect.right, rect.bottom);
-            path.lineTo(rect.left + r * 0.12f, rect.bottom);
-            canvas.drawPath(path, iconStrokePaint);
-            // Arrow pointing right into door
-            canvas.drawLine(cx - r * 0.42f, cy, cx + r * 0.02f, cy, iconStrokePaint);
-            path.reset();
-            path.moveTo(cx - r * 0.16f, cy - r * 0.18f);
-            path.lineTo(cx + r * 0.04f, cy);
-            path.lineTo(cx - r * 0.16f, cy + r * 0.18f);
-            canvas.drawPath(path, iconStrokePaint);
+        Bitmap sprite = icons.get(label);
+        if (sprite != null) {
+            float ir = r * 0.92f;
+            rect.set(cx - ir, cy - ir, cx + ir, cy + ir);
+            canvas.drawBitmap(sprite, null, rect, pressed ? bitmapPressedPaint : bitmapPaint);
+            return;
+        }
+
+        int fg = pressed ? Color.argb(255, 17, 22, 30) : Color.argb(245, 248, 250, 252);
+        int accent = pressed ? Color.argb(255, 17, 22, 30) : Color.argb(255, 251, 191, 36);
+        float sw = Math.max(2.8f, r * 0.088f);
+        iconStrokePaint.setColor(fg);
+        iconFillPaint.setColor(fg);
+        iconStrokePaint.setStrokeWidth(sw);
+        textPaint.setColor(fg);
+
+        if ("JUMP".equals(label)) {
+            drawJumpIcon(canvas, cx, cy, r, fg, accent, sw);
         } else if ("MENU".equals(label)) {
-            // Modern pause/menu bars
             float hw = r * 0.34f;
             float dy = r * 0.24f;
+            iconStrokePaint.setStrokeWidth(sw * 1.15f);
             canvas.drawLine(cx - hw, cy - dy, cx + hw, cy - dy, iconStrokePaint);
-            canvas.drawLine(cx - hw, cy, cx + hw, cy, iconStrokePaint);
+            canvas.drawLine(cx - hw, cy, cx + hw * 0.65f, cy, iconStrokePaint);
             canvas.drawLine(cx - hw, cy + dy, cx + hw, cy + dy, iconStrokePaint);
-        } else if ("VIEW".equals(label)) {
-            // Camera icon
-            rect.set(cx - r * 0.38f, cy - r * 0.18f, cx + r * 0.38f, cy + r * 0.30f);
-            canvas.drawRoundRect(rect, r * 0.10f, r * 0.10f, iconStrokePaint);
-            path.reset();
-            path.moveTo(cx - r * 0.18f, cy - r * 0.18f);
-            path.lineTo(cx - r * 0.10f, cy - r * 0.32f);
-            path.lineTo(cx + r * 0.10f, cy - r * 0.32f);
-            path.lineTo(cx + r * 0.18f, cy - r * 0.18f);
-            canvas.drawPath(path, iconStrokePaint);
-            canvas.drawCircle(cx, cy + r * 0.06f, r * 0.15f, iconStrokePaint);
-        } else if ("R1".equals(label)) {
-            // Lock-on / handbrake icon: 4 corner focus brackets + center dot
-            float o = r * 0.36f;
-            float s = r * 0.16f;
-            path.reset();
-            // top-left
-            path.moveTo(cx - o, cy - o + s); path.lineTo(cx - o, cy - o); path.lineTo(cx - o + s, cy - o);
-            // top-right
-            path.moveTo(cx + o - s, cy - o); path.lineTo(cx + o, cy - o); path.lineTo(cx + o, cy - o + s);
-            // bottom-left
-            path.moveTo(cx - o, cy + o - s); path.lineTo(cx - o, cy + o); path.lineTo(cx - o + s, cy + o);
-            // bottom-right
-            path.moveTo(cx + o - s, cy + o); path.lineTo(cx + o, cy + o); path.lineTo(cx + o, cy + o - s);
-            canvas.drawPath(path, iconStrokePaint);
-            canvas.drawCircle(cx, cy, r * 0.10f, iconFillPaint);
-        } else if ("L1".equals(label)) {
-            // Secondary action / horn / speaker icon
-            path.reset();
-            path.moveTo(cx - r * 0.34f, cy - r * 0.12f);
-            path.lineTo(cx - r * 0.16f, cy - r * 0.12f);
-            path.lineTo(cx + r * 0.08f, cy - r * 0.32f);
-            path.lineTo(cx + r * 0.08f, cy + r * 0.32f);
-            path.lineTo(cx - r * 0.16f, cy + r * 0.12f);
-            path.lineTo(cx - r * 0.34f, cy + r * 0.12f);
-            path.close();
-            canvas.drawPath(path, iconStrokePaint);
-            // Sound wave arcs
-            rect.set(cx + r * 0.04f, cy - r * 0.20f, cx + r * 0.28f, cy + r * 0.20f);
-            canvas.drawArc(rect, -55, 110, false, iconStrokePaint);
-            rect.set(cx + r * 0.02f, cy - r * 0.34f, cx + r * 0.44f, cy + r * 0.34f);
-            canvas.drawArc(rect, -50, 100, false, iconStrokePaint);
-        } else if ("R2".equals(label)) {
-            // Gas / accelerate pedal icon with upward chevron
-            rect.set(cx - r * 0.28f, cy - r * 0.36f, cx + r * 0.28f, cy + r * 0.36f);
-            canvas.drawRoundRect(rect, r * 0.10f, r * 0.10f, iconStrokePaint);
-            path.reset();
-            path.moveTo(cx - r * 0.14f, cy - r * 0.06f);
-            path.lineTo(cx, cy - r * 0.22f);
-            path.lineTo(cx + r * 0.14f, cy - r * 0.06f);
-            canvas.drawPath(path, iconStrokePaint);
-            canvas.drawLine(cx - r * 0.14f, cy + r * 0.10f, cx + r * 0.14f, cy + r * 0.10f, iconStrokePaint);
-            canvas.drawLine(cx - r * 0.14f, cy + r * 0.22f, cx + r * 0.14f, cy + r * 0.22f, iconStrokePaint);
-        } else if ("L2".equals(label)) {
-            // Brake / reverse pedal icon with downward chevron
-            rect.set(cx - r * 0.30f, cy - r * 0.26f, cx + r * 0.30f, cy + r * 0.30f);
-            canvas.drawRoundRect(rect, r * 0.10f, r * 0.10f, iconStrokePaint);
-            path.reset();
-            path.moveTo(cx - r * 0.14f, cy - r * 0.02f);
-            path.lineTo(cx, cy + r * 0.14f);
-            path.lineTo(cx + r * 0.14f, cy - r * 0.02f);
-            canvas.drawPath(path, iconStrokePaint);
-            canvas.drawLine(cx - r * 0.16f, cy - r * 0.14f, cx + r * 0.16f, cy - r * 0.14f, iconStrokePaint);
         } else {
-            textPaint.setTextSize(r * 0.50f);
+            textPaint.setTextSize(r * 0.44f);
             Paint.FontMetrics fm = textPaint.getFontMetrics();
             float baseline = cy - (fm.ascent + fm.descent) * 0.5f;
             canvas.drawText(label, cx, baseline, textPaint);
         }
     }
 
+    private void drawJumpIcon(Canvas canvas, float cx, float cy, float r, int fg, int accent, float sw) {
+        iconFillPaint.setColor(fg);
+        canvas.drawCircle(cx + r * 0.08f, cy - r * 0.34f, r * 0.125f, iconFillPaint);
+
+        iconStrokePaint.setColor(fg);
+        iconStrokePaint.setStrokeWidth(sw * 1.15f);
+        canvas.drawLine(cx + r * 0.04f, cy - r * 0.18f, cx - r * 0.08f, cy + r * 0.09f, iconStrokePaint);
+        path.reset();
+        path.moveTo(cx - r * 0.26f, cy - r * 0.10f);
+        path.lineTo(cx - r * 0.01f, cy - r * 0.16f);
+        path.lineTo(cx + r * 0.28f, cy - r * 0.28f);
+        canvas.drawPath(path, iconStrokePaint);
+        path.reset();
+        path.moveTo(cx - r * 0.08f, cy + r * 0.09f);
+        path.lineTo(cx + r * 0.18f, cy + r * 0.08f);
+        path.lineTo(cx + r * 0.22f, cy + r * 0.30f);
+        path.moveTo(cx - r * 0.08f, cy + r * 0.09f);
+        path.lineTo(cx - r * 0.28f, cy + r * 0.24f);
+        path.lineTo(cx - r * 0.20f, cy + r * 0.38f);
+        canvas.drawPath(path, iconStrokePaint);
+
+        iconStrokePaint.setColor(accent);
+        iconStrokePaint.setStrokeWidth(sw * 0.72f);
+        canvas.drawLine(cx - r * 0.34f, cy + r * 0.44f, cx + r * 0.34f, cy + r * 0.44f, iconStrokePaint);
+    }
+
     private void drawCutsceneSkipPill(Canvas canvas, int w, int h) {
-        // Matches HitCutsceneSkip in touch_android.cpp
         float cx = w - 0.16f * h;
         float cy = h - 0.12f * h;
         float hw = 0.115f * h;
         float hh = 0.056f * h;
-        float corner = hh;
 
         rect.set(cx - hw, cy - hh, cx + hw, cy + hh);
-        fillPaint.setColor(Color.argb(175, 15, 23, 42));
-        canvas.drawRoundRect(rect, corner, corner, fillPaint);
+        fillPaint.setColor(Color.argb(185, 15, 23, 42));
+        canvas.drawRoundRect(rect, hh, hh, fillPaint);
 
-        strokePaint.setColor(Color.argb(230, 245, 158, 11));
+        strokePaint.setColor(Color.argb(235, 245, 158, 11));
         strokePaint.setStrokeWidth(Math.max(3f, h * 0.0045f));
-        canvas.drawRoundRect(rect, corner, corner, strokePaint);
+        canvas.drawRoundRect(rect, hh, hh, strokePaint);
 
-        // Text "SKIP"
         textPaint.setColor(Color.argb(245, 248, 250, 252));
         textPaint.setTextSize(hh * 0.72f);
         Paint.FontMetrics fm = textPaint.getFontMetrics();
         float baseline = cy - (fm.ascent + fm.descent) * 0.5f;
         canvas.drawText("SKIP", cx - hw * 0.18f, baseline, textPaint);
 
-        // Double-chevron ">>" icon
         iconStrokePaint.setColor(Color.argb(245, 251, 191, 36));
         iconStrokePaint.setStrokeWidth(Math.max(3f, hh * 0.12f));
         float ix = cx + hw * 0.36f;
@@ -352,22 +321,19 @@ public class TouchOverlayView extends View {
     }
 
     private void drawMapBackPill(Canvas canvas, int w, int h) {
-        // Matches HitMapBack in touch_android.cpp
         float cx = 0.15f * h;
         float cy = 0.095f * h;
         float hw = 0.12f * h;
         float hh = 0.052f * h;
-        float corner = hh;
 
         rect.set(cx - hw, cy - hh, cx + hw, cy + hh);
-        fillPaint.setColor(Color.argb(185, 15, 23, 42));
-        canvas.drawRoundRect(rect, corner, corner, fillPaint);
+        fillPaint.setColor(Color.argb(190, 15, 23, 42));
+        canvas.drawRoundRect(rect, hh, hh, fillPaint);
 
-        strokePaint.setColor(Color.argb(220, 241, 245, 249));
+        strokePaint.setColor(Color.argb(225, 241, 245, 249));
         strokePaint.setStrokeWidth(Math.max(2.5f, h * 0.004f));
-        canvas.drawRoundRect(rect, corner, corner, strokePaint);
+        canvas.drawRoundRect(rect, hh, hh, strokePaint);
 
-        // Left arrow icon
         iconStrokePaint.setColor(Color.argb(245, 251, 191, 36));
         iconStrokePaint.setStrokeWidth(Math.max(3f, hh * 0.12f));
         float ax = cx - hw * 0.56f;
@@ -380,7 +346,6 @@ public class TouchOverlayView extends View {
         path.lineTo(ax, cy + s);
         canvas.drawPath(path, iconStrokePaint);
 
-        // Text "KEMBALI"
         textPaint.setColor(Color.argb(245, 248, 250, 252));
         textPaint.setTextSize(hh * 0.62f);
         Paint.FontMetrics fm = textPaint.getFontMetrics();
@@ -396,10 +361,10 @@ public class TouchOverlayView extends View {
         float hh = 0.032f * h;
 
         rect.set(cx - hw, cy - hh, cx + hw, cy + hh);
-        fillPaint.setColor(Color.argb(130, 15, 23, 42));
+        fillPaint.setColor(Color.argb(135, 15, 23, 42));
         canvas.drawRoundRect(rect, hh, hh, fillPaint);
 
-        textPaint.setColor(Color.argb(215, 226, 232, 240));
+        textPaint.setColor(Color.argb(220, 226, 232, 240));
         textPaint.setTextSize(hh * 0.92f);
         Paint.FontMetrics fm = textPaint.getFontMetrics();
         float baseline = cy - (fm.ascent + fm.descent) * 0.5f;
@@ -408,9 +373,9 @@ public class TouchOverlayView extends View {
     }
 
     private void restoreDefaultPaints() {
-        fillPaint.setColor(Color.argb(82, 12, 18, 26));
-        strokePaint.setColor(Color.argb(165, 241, 245, 249));
-        strokePaint.setStrokeWidth(3f);
+        fillPaint.setColor(Color.argb(90, 10, 14, 22));
+        strokePaint.setColor(Color.argb(145, 226, 232, 240));
+        strokePaint.setStrokeWidth(2.6f);
     }
 
     private static native boolean nativeIsGameplay();
