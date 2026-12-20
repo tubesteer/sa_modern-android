@@ -2554,14 +2554,14 @@ int main(int argc, char **argv)
             {
                 bool cutsceneNow = gGameState == GS_PLAYING_GAME && !FrontEndMenuManager.m_field5c &&
                                    CCutsceneMgr::IsCutsceneRunning();
-                bool mapNow = FrontEndMenuManager.m_field5c && FrontEndMenuManager.CurrentScreen == SCR_MAP;
+                bool mapNow = FrontEndMenuManager.m_field5c && (&FrontEndMenuManager.m_field15f)[-2] == SCR_MAP;
                 PortTouchSetCutscene(cutsceneNow);
                 PortTouchSetMapOpen(mapNow);
                 PortTouchSetGameplay(gGameState == GS_PLAYING_GAME && !FrontEndMenuManager.m_field5c && !cutsceneNow);
                 if (PortTouchTakeSkipCutscene() && CCutsceneMgr::IsCutsceneRunning())
                     CCutsceneMgr::SkipCutscene();
                 if (PortTouchTakeMapBack() && FrontEndMenuManager.m_field5c &&
-                    FrontEndMenuManager.CurrentScreen == SCR_MAP)
+                    (&FrontEndMenuManager.m_field15f)[-2] == SCR_MAP)
                     FrontEndMenuManager.SwitchToNewScreen(SCREEN_GO_BACK);
                 ModMenuTick();
             }
