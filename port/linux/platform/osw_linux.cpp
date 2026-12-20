@@ -2614,9 +2614,9 @@ int main(int argc, char **argv)
                 }
                 if (PortTouchTakeSkipCutscene() && CCutsceneMgr::IsCutsceneRunning())
                     CCutsceneMgr::SkipCutscene();
-                if (PortTouchTakeMapBack() && FrontEndMenuManager.m_field5c &&
-                    (&FrontEndMenuManager.m_field15f)[-2] == SCR_MAP)
+                if (PortTouchTakeMapBack() && FrontEndMenuManager.m_field5c) {
                     FrontEndMenuManager.SwitchToNewScreen(SCREEN_GO_BACK);
+                }
                 ModMenuTick();
             }
 #endif

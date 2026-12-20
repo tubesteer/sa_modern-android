@@ -19,12 +19,12 @@ struct Control {
     const char *label;
 };
 
-// Base slot layout (order matches index in fingers[] and controls[])
-// 0: MOVE stick
+// Base slot layout:
+// 0: MOVE floating stick (drawn at dynamic anchor when touched)
 // 1: JUMP / DIVE
-// 2: FIRE / PUNCH
+// 2: FIRE / PUNCH / weapon icon
 // 3: RUN / SWIM
-// 4: ENTER
+// 4: ENTER / EXIT
 // 5: R1 (Lock-on / Handbrake)
 // 6: L1 (Swap weapon / Horn)
 // 7: R2 (Gas - vehicle only)
@@ -32,26 +32,30 @@ struct Control {
 // 9: MENU
 // 10: VIEW
 const Control controls[] = {
-    {KIND_STICK, false, 0.34f, 0.34f, 0.20f, -1, -1, "MOVE"},
+    {KIND_STICK, false, 0.30f, 0.32f, 0.18f, -1, -1, "MOVE"},
     {KIND_BUTTON, true, 0.50f, 0.28f, 0.075f, SDL_CONTROLLER_BUTTON_X, -1, "JUMP"},
     {KIND_BUTTON, true, 0.22f, 0.30f, 0.075f, SDL_CONTROLLER_BUTTON_B, -1, "FIRE"},
     {KIND_BUTTON, true, 0.36f, 0.16f, 0.075f, SDL_CONTROLLER_BUTTON_A, -1, "RUN"},
     {KIND_BUTTON, true, 0.36f, 0.44f, 0.075f, SDL_CONTROLLER_BUTTON_Y, -1, "ENTER"},
     {KIND_BUTTON, true, 0.12f, 0.62f, 0.068f, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, -1, "R1"},
     {KIND_BUTTON, true, 0.12f, 0.78f, 0.068f, SDL_CONTROLLER_BUTTON_LEFTSHOULDER, -1, "L1"},
-    {KIND_BUTTON, true, 0.20f, 0.22f, 0.088f, -1, SDL_CONTROLLER_AXIS_TRIGGERRIGHT, "R2"},
-    {KIND_BUTTON, true, 0.44f, 0.22f, 0.082f, -1, SDL_CONTROLLER_AXIS_TRIGGERLEFT, "L2"},
+    {KIND_BUTTON, true, 0.20f, 0.22f, 0.088f, SDL_CONTROLLER_BUTTON_A, -1, "R2"},
+    {KIND_BUTTON, true, 0.44f, 0.22f, 0.082f, SDL_CONTROLLER_BUTTON_X, -1, "L2"},
     {KIND_BUTTON, false, 0.10f, 0.90f, 0.052f, SDL_CONTROLLER_BUTTON_START, -1, "MENU"},
     {KIND_BUTTON, false, 0.24f, 0.90f, 0.052f, SDL_CONTROLLER_BUTTON_BACK, -1, "VIEW"},
 };
 const int NUM_CONTROLS = sizeof(controls) / sizeof(controls[0]);
 
-const float STICK_REACH = 1.55f;
-const float BUTTON_REACH = 1.22f;
-const float DEADZONE = 0.10f;
-const float CAMERA_FROM = 0.0f;
-const float CAMERA_MOUSE_SCALE = 0.85f;  // pixel-to-DInput mouse sensitivity
-const float STICK_SMOOTH = 30.0f;
+// Tuning grounded in decompiled libGTASA (WidgetRegionMove.cpp / WidgetRegionLook.cpp)
+const float LEFT_STICK_ZONE = 0.35f;
+const float LEFT_STICK_TOP = 0.35f;     // touches starting left of this fraction activate floating stick
+const float BUTTON_REACH = 1.25f;
+const float STICK_DEADZONE = 0.06f;      // crisp response without jitter
+const float DOUBLE_TAP_WINDOW = 0.33f;   // WidgetRegionMove::IsDoubleTapped()
+const float LOOK_BACK_HOLD = 0.50f;      // WidgetRegionLook::Update() hold duration
+const float LOOK_BACK_MOVE_TOL = 0.035f; // max drift (in window heights) while holding for look-back
+const float CAM_DELTA_SCALE = 1.0f;      // raw pixel delta mapped cleanly into DirectInput mouse
+const float CAM_DELTA_CLAMP = 128.0f;    // matches WidgetRegionLook +/- 128 clamp
 
 const int MAX_FINGERS = 10;
 const int CAMERA = -2;
@@ -62,7 +66,11 @@ struct Finger {
     SDL_FingerID id;
     int control;
     float x, y;
+    float startX, startY;
     float dx, dy;
+    double downTime;
+    bool disableLookBack;
+    bool lookBackActive;
 };
 
 SDL_Joystick *pad;
@@ -74,13 +82,22 @@ bool mapBackPending;
 bool scrollListOpen;
 int contextFlags = 0;
 int activeWeaponType = 0;
+
 Finger fingers[MAX_FINGERS];
 int windowW = 1, windowH = 1;
 int lastAxis[SDL_CONTROLLER_AXIS_MAX];
 int lastButton[SDL_CONTROLLER_BUTTON_DPAD_RIGHT + 1];
-float smoothLeftX = 0.0f, smoothLeftY = 0.0f;
-float pendingCamDx = 0.0f, pendingCamDy = 0.0f;
-double lastApplyTime = 0.0;
+
+// Floating analog stick state (mirrors m_vecTouchAnchorInternal)
+float floatStickX = 0.30f; // normalized in window heights from left edge
+float floatStickY = 0.32f; // normalized in window heights from bottom edge
+double lastStickTapTime = -10.0;
+bool crouchToggle = false;
+double crouchPulseUntil = 0.0;
+
+// Camera delta accumulator (drained by DInput8_GetMouseState in osw_linux.cpp)
+float pendingCamDx = 0.0f;
+float pendingCamDy = 0.0f;
 
 double NowSeconds()
 {
@@ -152,7 +169,7 @@ bool GetControlState(int i, const char **outLabel)
         if (outLabel)
             *outLabel = inWater ? "DIVE" : "JUMP";
         return true;
-    case 2:  // FIRE / PUNCH
+    case 2:  // FIRE / PUNCH / weapon icon
         if (inWater)
             return false;
         if (inVehicle) {
@@ -220,15 +237,50 @@ bool HitMapBack(float px, float py, int w, int h)
     (void)w;
     float cx = 0.15f * h;
     float cy = 0.095f * h;
-    float hw = 0.125f * h;
-    float hh = 0.060f * h;
+    float hw = 0.16f * h;
+    float hh = 0.085f * h;
     return px >= cx - hw && px <= cx + hw && py >= cy - hh && py <= cy + hh;
 }
 
-void CenterOf(const Control &c, float *px, float *py)
+void CenterOf(int index, float *px, float *py)
 {
+    const Control &c = controls[index];
+    if (c.kind == KIND_STICK) {
+        *px = floatStickX * windowH;
+        *py = windowH - floatStickY * windowH;
+        return;
+    }
     *px = c.anchorRight ? windowW - c.x * windowH : c.x * windowH;
     *py = windowH - c.y * windowH;
+}
+
+// Mirrors WidgetRegionMove::ClampInternalTouchAnchor()
+void SetFloatingStickAnchor(float px, float py)
+{
+    float r = controls[0].r;
+    float minX = r;
+    float maxX = ((float)windowW / (float)windowH) * 0.55f;
+    float minY = r;
+    float maxY = 0.78f;
+    floatStickX = Clamp(px / (float)windowH, minX, maxX);
+    floatStickY = Clamp(((float)windowH - py) / (float)windowH, minY, maxY);
+}
+
+// Mirrors WidgetRegionLook::OnInitialTouch(): disable look-back if touch starts near an enabled button
+bool NearAnyEnabledButton(float px, float py)
+{
+    for (int i = 1; i < NUM_CONTROLS; i++) {
+        if (!GetControlState(i, NULL))
+            continue;
+        float cx, cy;
+        CenterOf(i, &cx, &cy);
+        float dx = px - cx;
+        float dy = py - cy;
+        float width = controls[i].r * windowH * 2.0f;
+        if (sqrtf(dx * dx + dy * dy) < width)
+            return true;
+    }
+    return false;
 }
 
 Finger *FindFinger(SDL_FingerID id)
@@ -249,17 +301,17 @@ Finger *FreeFinger()
     return NULL;
 }
 
-int HitControl(float px, float py)
+int HitButton(float px, float py)
 {
     int best = -1;
     float bestDistance = 1e9f;
-    for (int i = 0; i < NUM_CONTROLS; i++) {
+    for (int i = 1; i < NUM_CONTROLS; i++) {
         if (!GetControlState(i, NULL))
             continue;
         float cx, cy;
-        CenterOf(controls[i], &cx, &cy);
+        CenterOf(i, &cx, &cy);
         float distance = sqrtf((px - cx) * (px - cx) + (py - cy) * (py - cy));
-        float reach = controls[i].r * windowH * (controls[i].kind == KIND_STICK ? STICK_REACH : BUTTON_REACH);
+        float reach = controls[i].r * windowH * BUTTON_REACH;
         if (distance <= reach && distance < bestDistance) {
             best = i;
             bestDistance = distance;
@@ -271,17 +323,18 @@ int HitControl(float px, float py)
 bool StickTaken()
 {
     for (int i = 0; i < MAX_FINGERS; i++) {
-        if (fingers[i].used && fingers[i].control >= 0 && controls[fingers[i].control].kind == KIND_STICK)
+        if (fingers[i].used && fingers[i].control == 0)
             return true;
     }
     return false;
 }
 
+// Mirrors WidgetRegionMove::IsTouched(): direct linear -1..1 mapping without sluggish lag
 void StickOffset(const Finger &finger, float *ox, float *oy)
 {
     float cx, cy;
-    CenterOf(controls[finger.control], &cx, &cy);
-    float radius = controls[finger.control].r * windowH;
+    CenterOf(0, &cx, &cy);
+    float radius = controls[0].r * windowH;
     float dx = (finger.x - cx) / radius;
     float dy = (finger.y - cy) / radius;
     float length = sqrtf(dx * dx + dy * dy);
@@ -290,12 +343,12 @@ void StickOffset(const Finger &finger, float *ox, float *oy)
         dy /= length;
         length = 1.0f;
     }
-    if (length < DEADZONE) {
-        *ox = 0;
-        *oy = 0;
+    if (length < STICK_DEADZONE) {
+        *ox = 0.0f;
+        *oy = 0.0f;
         return;
     }
-    float scale = (length - DEADZONE) / (1.0f - DEADZONE) / length;
+    float scale = (length - STICK_DEADZONE) / (1.0f - STICK_DEADZONE) / length;
     *ox = dx * scale;
     *oy = dy * scale;
 }
@@ -320,48 +373,56 @@ void Apply()
 {
     if (!pad)
         return;
+
+    const double now = NowSeconds();
+    const bool inVehicle = (contextFlags & TOUCH_CTX_VEHICLE) != 0;
+    const bool inWater = (contextFlags & TOUCH_CTX_WATER) != 0;
+
     bool down[NUM_CONTROLS];
     memset(down, 0, sizeof(down));
-    float leftX = 0, leftY = 0;
+    float leftX = 0.0f, leftY = 0.0f;
+    bool lookBack = false;
+
     for (int i = 0; i < MAX_FINGERS; i++) {
         Finger &finger = fingers[i];
         if (!finger.used)
             continue;
         if (finger.control == CAMERA) {
-            pendingCamDx += finger.dx * CAMERA_MOUSE_SCALE;
-            pendingCamDy += finger.dy * CAMERA_MOUSE_SCALE;
-            finger.dx = 0;
-            finger.dy = 0;
-        } else if (finger.control >= 0 && GetControlState(finger.control, NULL)) {
-            if (controls[finger.control].kind == KIND_STICK)
-                StickOffset(finger, &leftX, &leftY);
-            else
-                down[finger.control] = true;
+            // Direct 1:1 delta accumulation clamped to +/-128 (WidgetRegionLook.cpp)
+            pendingCamDx = Clamp(pendingCamDx + finger.dx * CAM_DELTA_SCALE, -CAM_DELTA_CLAMP, CAM_DELTA_CLAMP);
+            pendingCamDy = Clamp(pendingCamDy - finger.dy * CAM_DELTA_SCALE, -CAM_DELTA_CLAMP, CAM_DELTA_CLAMP);
+            finger.dx = 0.0f;
+            finger.dy = 0.0f;
+
+            // Hold-to-look-back after 0.50s without dragging
+            float driftX = finger.x - finger.startX;
+            float driftY = finger.y - finger.startY;
+            float drift = sqrtf(driftX * driftX + driftY * driftY);
+            if (!finger.disableLookBack && !inWater && drift < LOOK_BACK_MOVE_TOL * windowH) {
+                if ((now - finger.downTime) >= LOOK_BACK_HOLD) {
+                    finger.lookBackActive = true;
+                }
+            } else {
+                finger.lookBackActive = false;
+            }
+            if (finger.lookBackActive)
+                lookBack = true;
+        } else if (finger.control == 0) {
+            StickOffset(finger, &leftX, &leftY);
+        } else if (finger.control > 0 && GetControlState(finger.control, NULL)) {
+            down[finger.control] = true;
         }
     }
 
-    double now = NowSeconds();
-    float dt = (lastApplyTime > 0.0) ? (float)(now - lastApplyTime) : (1.0f / 60.0f);
-    lastApplyTime = now;
-    dt = Clamp(dt, 0.001f, 0.050f);
-
-    float stickAlpha = 1.0f - expf(-STICK_SMOOTH * dt);
-    smoothLeftX += (leftX - smoothLeftX) * stickAlpha;
-    smoothLeftY += (leftY - smoothLeftY) * stickAlpha;
-    if (leftX == 0.0f && fabsf(smoothLeftX) < 0.01f)
-        smoothLeftX = 0.0f;
-    if (leftY == 0.0f && fabsf(smoothLeftY) < 0.01f)
-        smoothLeftY = 0.0f;
-
-    SetAxis(SDL_CONTROLLER_AXIS_LEFTX, ToAxis(smoothLeftX));
-    SetAxis(SDL_CONTROLLER_AXIS_LEFTY, ToAxis(smoothLeftY));
+    SetAxis(SDL_CONTROLLER_AXIS_LEFTX, ToAxis(leftX));
+    SetAxis(SDL_CONTROLLER_AXIS_LEFTY, ToAxis(leftY));
     SetAxis(SDL_CONTROLLER_AXIS_RIGHTX, 0);
     SetAxis(SDL_CONTROLLER_AXIS_RIGHTY, 0);
 
     int buttons[SDL_CONTROLLER_BUTTON_DPAD_RIGHT + 1];
     memset(buttons, 0, sizeof(buttons));
     int triggerLeft = 0, triggerRight = 0;
-    for (int i = 0; i < NUM_CONTROLS; i++) {
+    for (int i = 1; i < NUM_CONTROLS; i++) {
         if (!down[i])
             continue;
         if (controls[i].button >= 0)
@@ -371,6 +432,16 @@ void Apply()
         if (controls[i].axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT)
             triggerRight = 32767;
     }
+
+    // Double-tap left stick pulses crouch button (L3) when on foot
+    if (!inVehicle && !inWater && now < crouchPulseUntil) {
+        buttons[SDL_CONTROLLER_BUTTON_LEFTSTICK] = 1;
+    }
+    // Hold camera region triggers look-back (R3)
+    if (lookBack) {
+        buttons[SDL_CONTROLLER_BUTTON_RIGHTSTICK] = 1;
+    }
+
     SetAxis(SDL_CONTROLLER_AXIS_TRIGGERLEFT, triggerLeft);
     SetAxis(SDL_CONTROLLER_AXIS_TRIGGERRIGHT, triggerRight);
     for (int b = 0; b <= SDL_CONTROLLER_BUTTON_DPAD_RIGHT; b++)
@@ -426,10 +497,14 @@ bool PortTouchStart()
     skipCutscenePending = false;
     mapOpen = false;
     mapBackPending = false;
+    scrollListOpen = false;
     contextFlags = 0;
+    activeWeaponType = 0;
+    floatStickX = controls[0].x;
+    floatStickY = controls[0].y;
     pendingCamDx = 0.0f;
     pendingCamDy = 0.0f;
-    fprintf(stderr, "touch: virtual pad attached\n");
+    fprintf(stderr, "touch: virtual pad attached (GTASA Android feel)\n");
     return true;
 }
 
@@ -455,6 +530,7 @@ bool PortTouchHandleEvent(const SDL_Event *event, int width, int height)
     windowH = height;
     float px = event->tfinger.x * width;
     float py = event->tfinger.y * height;
+
     switch (event->type) {
     case SDL_FINGERDOWN: {
         Finger *finger = FindFinger(event->tfinger.fingerId);
@@ -462,22 +538,43 @@ bool PortTouchHandleEvent(const SDL_Event *event, int width, int height)
             finger = FreeFinger();
         if (!finger)
             return true;
-        int hit = HitControl(px, py);
-        int control;
-        if (hit >= 0 && controls[hit].kind == KIND_STICK && StickTaken())
+
+        const double now = NowSeconds();
+        int btn = HitButton(px, py);
+        int control = IGNORED;
+        bool disableLB = false;
+
+        if (btn >= 0) {
+            // Locked to this button until finger lifts
+            control = btn;
+        } else if (!StickTaken() && px < LEFT_STICK_ZONE * width && py > LEFT_STICK_TOP * height) {
+            // Floating analog stick snaps right under the thumb
+            control = 0;
+            SetFloatingStickAnchor(px, py);
+            if ((now - lastStickTapTime) <= DOUBLE_TAP_WINDOW) {
+                crouchToggle = !crouchToggle;
+                crouchPulseUntil = now + 0.14;
+                lastStickTapTime = -10.0;
+            } else {
+                lastStickTapTime = now;
+            }
+        } else {
+            // Camera look region everywhere else
             control = CAMERA;
-        else if (hit >= 0)
-            control = hit;
-        else if (px >= CAMERA_FROM * width)
-            control = CAMERA;
-        else
-            control = IGNORED;
+            disableLB = NearAnyEnabledButton(px, py);
+        }
+
         finger->id = event->tfinger.fingerId;
         finger->control = control;
         finger->x = px;
         finger->y = py;
-        finger->dx = 0;
-        finger->dy = 0;
+        finger->startX = px;
+        finger->startY = py;
+        finger->dx = 0.0f;
+        finger->dy = 0.0f;
+        finger->downTime = now;
+        finger->disableLookBack = disableLB;
+        finger->lookBackActive = false;
         finger->used = true;
         return true;
     }
@@ -495,10 +592,11 @@ bool PortTouchHandleEvent(const SDL_Event *event, int width, int height)
         Finger *finger = FindFinger(event->tfinger.fingerId);
         if (finger) {
             if (finger->control == CAMERA) {
-                pendingCamDx += finger->dx * CAMERA_MOUSE_SCALE;
-                pendingCamDy += finger->dy * CAMERA_MOUSE_SCALE;
+                pendingCamDx = Clamp(pendingCamDx + finger->dx * CAM_DELTA_SCALE, -CAM_DELTA_CLAMP, CAM_DELTA_CLAMP);
+                pendingCamDy = Clamp(pendingCamDy - finger->dy * CAM_DELTA_SCALE, -CAM_DELTA_CLAMP, CAM_DELTA_CLAMP);
             }
             finger->used = false;
+            finger->lookBackActive = false;
         }
         return true;
     }
@@ -515,10 +613,9 @@ void PortTouchEndOfEvents()
 void PortTouchReleaseAll()
 {
     memset(fingers, 0, sizeof(fingers));
-    smoothLeftX = 0.0f;
-    smoothLeftY = 0.0f;
     pendingCamDx = 0.0f;
     pendingCamDy = 0.0f;
+    crouchPulseUntil = 0.0;
     Apply();
 }
 
@@ -648,13 +745,13 @@ int PortTouchGetControls(PortTouchControl *out, int max)
         PortTouchControl &dst = out[written++];
         dst.kind = controls[i].kind;
         dst.anchorRight = controls[i].anchorRight;
-        dst.x = controls[i].x;
-        dst.y = controls[i].y;
+        dst.x = (i == 0) ? floatStickX : controls[i].x;
+        dst.y = (i == 0) ? floatStickY : controls[i].y;
         dst.r = controls[i].r;
         dst.label = label;
         dst.pressed = false;
-        dst.knobX = 0;
-        dst.knobY = 0;
+        dst.knobX = 0.0f;
+        dst.knobY = 0.0f;
         for (int f = 0; f < MAX_FINGERS; f++) {
             if (!fingers[f].used || fingers[f].control != i)
                 continue;
