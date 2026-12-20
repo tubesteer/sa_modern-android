@@ -426,6 +426,10 @@ bool PortWindowInitialise()
     // non-Latin layout (Russian's, Greek's), the default's other half, which keeps those layouts' letter keys working.
     // Classic SDL 2 has no such option and gives the digits
     SDL_SetHint("SDL_KEYCODE_OPTIONS", "latin_letters");
+#if defined(__ANDROID__)
+    // Android's accelerometer otherwise takes pad 0, pushing Touch Controls to pad 1
+    SDL_SetHint(SDL_HINT_ACCELEROMETER_AS_JOYSTICK, "0");
+#endif
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS) != 0) {
         fprintf(stderr, "SDL_Init: %s\n", SDL_GetError());
         return false;

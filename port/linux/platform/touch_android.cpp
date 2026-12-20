@@ -241,6 +241,7 @@ bool PortTouchStart()
     }
     // the fingers' presses are injected, and SDL drops a pad's while no window has keyboard focus, which an Android
     // window may not have yet when the game starts
+    SDL_SetHint(SDL_HINT_ACCELEROMETER_AS_JOYSTICK, "0");
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
     // touch is the mouse until the game is played (PortTouchSetGameplay)
     SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "1");
@@ -385,3 +386,55 @@ int PortTouchGetControls(PortTouchControl *out, int max)
     }
     return count;
 }
+
+bool PortTouchIsGameplay()
+{
+    return pad != NULL && gameplay;
+}
+
+#if defined(__ANDROID__)
+#include <jni.h>
+
+extern "C" __attribute__((visibility("default")))
+jboolean JNICALL Java_com_samodern_android_TouchOverlayView_nativeIsGameplay(JNIEnv *, jclass)
+{
+    return PortTouchIsGameplay() ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" __attribute__((visibility("default")))
+jint JNICALL Java_com_samodern_android_TouchOverlayView_nativeGetControls(
+    JNIEnv *env, jclass, jfloatArray outFloats, jobjectArray outLabels)
+{
+    const int MAX_OUT = 16;
+    const int STRIDE = 8;  // kind, anchorRight, x, y, r, pressed, knobX, knobY
+    PortTouchControl list[MAX_OUT];
+    int maxLabels = outLabels ? env->GetArrayLength(outLabels) : 0;
+    int maxFloats = outFloats ? env->GetArrayLength(outFloats) / STRIDE : 0;
+    int cap = MAX_OUT;
+    if (maxLabels > 0 && maxLabels < cap) cap = maxLabels;
+    if (maxFloats > 0 && maxFloats < cap) cap = maxFloats;
+    if (cap <= 0 || !outFloats)
+        return 0;
+
+    int count = PortTouchGetControls(list, cap);
+    jfloat buf[MAX_OUT * STRIDE];
+    for (int i = 0; i < count; i++) {
+        int baseIdx = i * STRIDE;
+        buf[baseIdx + 0] = (jfloat)list[i].kind;
+        buf[baseIdx + 1] = list[i].anchorRight ? 1.0f : 0.0f;
+        buf[baseIdx + 2] = list[i].x;
+        buf[baseIdx + 3] = list[i].y;
+        buf[baseIdx + 4] = list[i].r;
+        buf[baseIdx + 5] = list[i].pressed ? 1.0f : 0.0f;
+        buf[baseIdx + 6] = list[i].knobX;
+        buf[baseIdx + 7] = list[i].knobY;
+        if (outLabels && i < maxLabels) {
+            jstring s = env->NewStringUTF(list[i].label ? list[i].label : "");
+            env->SetObjectArrayElement(outLabels, i, s);
+            env->DeleteLocalRef(s);
+        }
+    }
+    env->SetFloatArrayRegion(outFloats, 0, count * STRIDE, buf);
+    return count;
+}
+#endif

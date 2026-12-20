@@ -41,6 +41,8 @@ void PortTouchReleaseAll();
 void PortTouchSetGameplay(bool playing);
 
 // The controls, for the overlay. Returns how many were written (at most max).
+bool PortTouchIsGameplay();
+
 int PortTouchGetControls(PortTouchControl *out, int max);
 
 #endif
