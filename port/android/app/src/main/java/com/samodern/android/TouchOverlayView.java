@@ -41,6 +41,7 @@ public class TouchOverlayView extends View {
     private Bitmap stickRing;
     private Bitmap stickNub;
     private boolean librariesReady = false;
+    private float stickVisualAlpha = 0.28f;
 
     public TouchOverlayView(Context context) {
         super(context);
@@ -218,14 +219,26 @@ public class TouchOverlayView extends View {
     }
 
     private void drawStick(Canvas canvas, float cx, float cy, float r, boolean pressed, float knobX, float knobY) {
+        float targetAlpha = pressed ? 1.0f : 0.24f;
+        stickVisualAlpha += (targetAlpha - stickVisualAlpha) * (pressed ? 0.45f : 0.14f);
+        int baseAlpha = Math.max(0, Math.min(255, Math.round(stickVisualAlpha * 240f)));
+        int fillAlpha = Math.max(0, Math.min(255, Math.round(stickVisualAlpha * 90f)));
+
         if (pressed) {
             canvas.drawCircle(cx, cy, r + 2f, glowPaint);
         }
+        int prevFill = fillPaint.getAlpha();
+        fillPaint.setAlpha(fillAlpha);
         canvas.drawCircle(cx, cy, r, fillPaint);
+        fillPaint.setAlpha(prevFill);
+
+        Paint p = pressed ? bitmapPressedPaint : bitmapPaint;
+        int prevBmpAlpha = p.getAlpha();
+        p.setAlpha(baseAlpha);
 
         if (stickRing != null) {
             rect.set(cx - r * 0.96f, cy - r * 0.96f, cx + r * 0.96f, cy + r * 0.96f);
-            canvas.drawBitmap(stickRing, null, rect, pressed ? bitmapPressedPaint : bitmapPaint);
+            canvas.drawBitmap(stickRing, null, rect, p);
         } else {
             canvas.drawCircle(cx, cy, r, pressed ? strokePressedPaint : strokePaint);
         }
@@ -235,11 +248,12 @@ public class TouchOverlayView extends View {
         float kr = r * 0.34f;
         if (stickNub != null) {
             rect.set(kx - kr, ky - kr, kx + kr, ky + kr);
-            canvas.drawBitmap(stickNub, null, rect, pressed ? bitmapPressedPaint : bitmapPaint);
+            canvas.drawBitmap(stickNub, null, rect, p);
         } else {
             canvas.drawCircle(kx, ky, kr, pressed ? fillPressedPaint : fillPaint);
             canvas.drawCircle(kx, ky, kr, pressed ? strokePressedPaint : strokePaint);
         }
+        p.setAlpha(prevBmpAlpha);
     }
 
     private void drawButton(Canvas canvas, float cx, float cy, float r, boolean pressed, String label) {
