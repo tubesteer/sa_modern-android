@@ -4,6 +4,7 @@ import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -27,14 +28,29 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import java.io.BufferedReader;
+import java.io.BufferedWriter;
 import java.io.File;
 import java.io.FileReader;
+import java.io.FileWriter;
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
 
 public class LaunchActivity extends Activity {
     private static final String DATA_DIR = "/sdcard/GTASA-PC";
     private static final String LOG_FILE_NAME = "sa_modern.log";
+    private static final String PREFS_NAME = "sa_modern_prefs";
+    private static final String PREF_RENDERER = "renderer";
+    private static final String PREF_RESOLUTION = "resolution";
+    private static final String PREF_SHOW_FPS = "show_fps";
     private static final int REQ_STORAGE_LEGACY = 1001;
+
+    private static final String[][] RES_PRESETS = new String[][] {
+        { "native", "Native" },
+        { "1920x1080x32", "1080p" },
+        { "1280x720x32", "720p" },
+        { "960x540x32", "540p" }
+    };
 
     private static final int COLOR_BG_TOP = Color.parseColor("#0A0D12");
     private static final int COLOR_BG_BOTTOM = Color.parseColor("#141C27");
@@ -42,18 +58,29 @@ public class LaunchActivity extends Activity {
     private static final int COLOR_CARD_BORDER = Color.parseColor("#2A3546");
     private static final int COLOR_ACCENT = Color.parseColor("#F59E0B");
     private static final int COLOR_ACCENT_DARK = Color.parseColor("#11161E");
+    private static final int COLOR_ACCENT_BG = Color.parseColor("#2B2110");
     private static final int COLOR_OK = Color.parseColor("#22C55E");
     private static final int COLOR_WARN = Color.parseColor("#EF4444");
     private static final int COLOR_TEXT = Color.parseColor("#F1F5F9");
     private static final int COLOR_MUTED = Color.parseColor("#94A3B8");
+    private static final int COLOR_BTN_IDLE = Color.parseColor("#243041");
 
+    private TextView headerPill;
     private TextView permBadge;
     private TextView dataBadge;
     private TextView logBadge;
     private TextView statusHint;
     private Button primaryBtn;
     private Button logBtn;
-    private File logFile;
+    private Button glesBtn;
+    private Button vulkanBtn;
+    private Button fpsToggleBtn;
+    private final List<Button> resButtons = new ArrayList<>();
+
+    private SharedPreferences prefs;
+    private String selectedRenderer;
+    private String selectedResolution;
+    private boolean showFps;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -67,8 +94,16 @@ public class LaunchActivity extends Activity {
             getWindow().getAttributes().layoutInDisplayCutoutMode =
                 WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
         }
-        logFile = new File(DATA_DIR, LOG_FILE_NAME);
+        prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        selectedRenderer = prefs.getString(PREF_RENDERER, "gles2");
+        if (!"vulkan".equals(selectedRenderer) && !"gles2".equals(selectedRenderer)) {
+            selectedRenderer = "gles2";
+        }
+        selectedResolution = prefs.getString(PREF_RESOLUTION, "native");
+        showFps = prefs.getBoolean(PREF_SHOW_FPS, false);
+
         setContentView(buildUI());
+        refreshOptionButtons();
         refreshState();
     }
 
@@ -90,50 +125,44 @@ public class LaunchActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setGravity(Gravity.CENTER);
-        root.setPadding(dp(28), dp(20), dp(28), dp(20));
-
-        GradientDrawable bg = new GradientDrawable(
+        root.setPadding(dp(24), dp(14), dp(24), dp(14));
+        root.setBackground(new GradientDrawable(
             GradientDrawable.Orientation.TOP_BOTTOM,
             new int[] { COLOR_BG_TOP, COLOR_BG_BOTTOM }
-        );
-        root.setBackground(bg);
+        ));
 
         LinearLayout container = new LinearLayout(this);
         container.setOrientation(LinearLayout.HORIZONTAL);
         container.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams containerParams = new LinearLayout.LayoutParams(
+        container.setLayoutParams(new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
-        );
-        container.setLayoutParams(containerParams);
+        ));
 
-        // Left column: Branding + CTA
         LinearLayout left = new LinearLayout(this);
         left.setOrientation(LinearLayout.VERTICAL);
-        left.setPadding(0, 0, dp(24), 0);
-        LinearLayout.LayoutParams leftParams = new LinearLayout.LayoutParams(
-            0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.05f
-        );
-        left.setLayoutParams(leftParams);
+        left.setPadding(0, 0, dp(22), 0);
+        left.setLayoutParams(new LinearLayout.LayoutParams(
+            0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.95f
+        ));
 
-        TextView pill = new TextView(this);
-        pill.setText("ANDROID ARM64 • GLES2");
-        pill.setTextColor(COLOR_ACCENT);
-        pill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-        pill.setTypeface(Typeface.DEFAULT_BOLD);
-        pill.setPadding(dp(12), dp(5), dp(12), dp(5));
-        pill.setBackground(roundedRect(Color.parseColor("#2B2110"), COLOR_ACCENT, dp(16), dp(1)));
+        headerPill = new TextView(this);
+        headerPill.setTextColor(COLOR_ACCENT);
+        headerPill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        headerPill.setTypeface(Typeface.DEFAULT_BOLD);
+        headerPill.setPadding(dp(12), dp(5), dp(12), dp(5));
+        headerPill.setBackground(roundedRect(COLOR_ACCENT_BG, COLOR_ACCENT, dp(16), dp(1)));
         LinearLayout.LayoutParams pillParams = new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
         );
-        pillParams.bottomMargin = dp(12);
-        left.addView(pill, pillParams);
+        pillParams.bottomMargin = dp(10);
+        left.addView(headerPill, pillParams);
 
         TextView title = new TextView(this);
         title.setText("SA MODERN");
         title.setTextColor(COLOR_TEXT);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 36);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 34);
         title.setTypeface(Typeface.create("sans-serif-black", Typeface.BOLD));
         title.setLetterSpacing(0.05f);
         left.addView(title);
@@ -141,13 +170,13 @@ public class LaunchActivity extends Activity {
         TextView subtitle = new TextView(this);
         subtitle.setText("San Andreas Modern Port • Kontrol Sentuh Virtual");
         subtitle.setTextColor(COLOR_MUTED);
-        subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         LinearLayout.LayoutParams subParams = new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
         );
         subParams.topMargin = dp(4);
-        subParams.bottomMargin = dp(18);
+        subParams.bottomMargin = dp(16);
         left.addView(subtitle, subParams);
 
         primaryBtn = new Button(this);
@@ -156,69 +185,166 @@ public class LaunchActivity extends Activity {
         primaryBtn.setTypeface(Typeface.DEFAULT_BOLD);
         primaryBtn.setTextColor(COLOR_ACCENT_DARK);
         primaryBtn.setBackground(roundedRect(COLOR_ACCENT, COLOR_ACCENT, dp(12), 0));
-        primaryBtn.setPadding(dp(24), dp(12), dp(24), dp(12));
-        LinearLayout.LayoutParams btnParams = new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT,
-            dp(48)
-        );
-        left.addView(primaryBtn, btnParams);
+        primaryBtn.setPadding(dp(24), dp(10), dp(24), dp(10));
+        left.addView(primaryBtn, new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(46)
+        ));
 
         statusHint = new TextView(this);
         statusHint.setTextColor(COLOR_MUTED);
-        statusHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        statusHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         LinearLayout.LayoutParams hintParams = new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
         );
-        hintParams.topMargin = dp(10);
+        hintParams.topMargin = dp(8);
         left.addView(statusHint, hintParams);
 
-        // Right column: Status card
+        ScrollView cardScroll = new ScrollView(this);
+        cardScroll.setLayoutParams(new LinearLayout.LayoutParams(
+            0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.15f
+        ));
+
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(dp(18), dp(16), dp(18), dp(16));
+        card.setPadding(dp(16), dp(14), dp(16), dp(14));
         card.setBackground(roundedRect(COLOR_CARD, COLOR_CARD_BORDER, dp(16), dp(1)));
-        LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(
-            0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.0f
-        );
-        card.setLayoutParams(cardParams);
 
-        TextView cardTitle = new TextView(this);
-        cardTitle.setText("STATUS SISTEM");
-        cardTitle.setTextColor(COLOR_MUTED);
-        cardTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-        cardTitle.setTypeface(Typeface.DEFAULT_BOLD);
-        cardTitle.setLetterSpacing(0.08f);
-        LinearLayout.LayoutParams ctParams = new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT
-        );
-        ctParams.bottomMargin = dp(10);
-        card.addView(cardTitle, ctParams);
-
+        card.addView(sectionLabel("STATUS SISTEM"));
         permBadge = addStatusRow(card, "Izin File (All Files)", "Cek...");
         dataBadge = addStatusRow(card, "Data GTA SA PC", "Cek...");
         logBadge = addStatusRow(card, "Log File", "sa_modern.log");
 
-        LinearLayout footerRow = new LinearLayout(this);
-        footerRow.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams frParams = new LinearLayout.LayoutParams(
+        View divider = new View(this);
+        divider.setBackgroundColor(COLOR_CARD_BORDER);
+        LinearLayout.LayoutParams divParams = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(1)
+        );
+        divParams.topMargin = dp(4);
+        divParams.bottomMargin = dp(10);
+        card.addView(divider, divParams);
+
+        card.addView(sectionLabel("PENGATURAN GRAFIS"));
+
+        LinearLayout gpuRow = new LinearLayout(this);
+        gpuRow.setOrientation(LinearLayout.HORIZONTAL);
+        gpuRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams gpuRowParams = new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
         );
-        frParams.topMargin = dp(12);
-        card.addView(footerRow, frParams);
+        gpuRowParams.bottomMargin = dp(8);
+
+        TextView gpuLabel = new TextView(this);
+        gpuLabel.setText("Driver GPU");
+        gpuLabel.setTextColor(COLOR_TEXT);
+        gpuLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        gpuRow.addView(gpuLabel, new LinearLayout.LayoutParams(
+            0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.85f
+        ));
+
+        LinearLayout gpuBtns = new LinearLayout(this);
+        gpuBtns.setOrientation(LinearLayout.HORIZONTAL);
+        glesBtn = makeChipButton("OpenGL ES");
+        glesBtn.setOnClickListener(v -> {
+            selectedRenderer = "gles2";
+            prefs.edit().putString(PREF_RENDERER, selectedRenderer).apply();
+            refreshOptionButtons();
+        });
+        LinearLayout.LayoutParams chipLeft = new LinearLayout.LayoutParams(0, dp(32), 1.0f);
+        chipLeft.rightMargin = dp(6);
+        gpuBtns.addView(glesBtn, chipLeft);
+
+        vulkanBtn = makeChipButton("Vulkan");
+        vulkanBtn.setOnClickListener(v -> {
+            selectedRenderer = "vulkan";
+            prefs.edit().putString(PREF_RENDERER, selectedRenderer).apply();
+            refreshOptionButtons();
+        });
+        gpuBtns.addView(vulkanBtn, new LinearLayout.LayoutParams(0, dp(32), 1.0f));
+        gpuRow.addView(gpuBtns, new LinearLayout.LayoutParams(
+            0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.35f
+        ));
+        card.addView(gpuRow, gpuRowParams);
+
+        LinearLayout resRow = new LinearLayout(this);
+        resRow.setOrientation(LinearLayout.HORIZONTAL);
+        resRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams resRowParams = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        resRowParams.bottomMargin = dp(8);
+
+        TextView resLabel = new TextView(this);
+        resLabel.setText("Resolusi");
+        resLabel.setTextColor(COLOR_TEXT);
+        resLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        resRow.addView(resLabel, new LinearLayout.LayoutParams(
+            0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.85f
+        ));
+
+        LinearLayout resBtns = new LinearLayout(this);
+        resBtns.setOrientation(LinearLayout.HORIZONTAL);
+        resButtons.clear();
+        for (int i = 0; i < RES_PRESETS.length; i++) {
+            final String value = RES_PRESETS[i][0];
+            Button btn = makeChipButton(RES_PRESETS[i][1]);
+            btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+            btn.setOnClickListener(v -> {
+                selectedResolution = value;
+                prefs.edit().putString(PREF_RESOLUTION, selectedResolution).apply();
+                refreshOptionButtons();
+            });
+            LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(0, dp(32), 1.0f);
+            if (i < RES_PRESETS.length - 1) {
+                rp.rightMargin = dp(4);
+            }
+            resBtns.addView(btn, rp);
+            resButtons.add(btn);
+        }
+        resRow.addView(resBtns, new LinearLayout.LayoutParams(
+            0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.35f
+        ));
+        card.addView(resRow, resRowParams);
+
+        LinearLayout fpsRow = new LinearLayout(this);
+        fpsRow.setOrientation(LinearLayout.HORIZONTAL);
+        fpsRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams fpsRowParams = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        fpsRowParams.bottomMargin = dp(12);
+
+        TextView fpsLabel = new TextView(this);
+        fpsLabel.setText("Overlay FPS");
+        fpsLabel.setTextColor(COLOR_TEXT);
+        fpsLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        fpsRow.addView(fpsLabel, new LinearLayout.LayoutParams(
+            0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.0f
+        ));
+
+        fpsToggleBtn = makeChipButton("NONAKTIF");
+        fpsToggleBtn.setOnClickListener(v -> {
+            showFps = !showFps;
+            prefs.edit().putBoolean(PREF_SHOW_FPS, showFps).apply();
+            refreshOptionButtons();
+        });
+        fpsRow.addView(fpsToggleBtn, new LinearLayout.LayoutParams(dp(110), dp(32)));
+        card.addView(fpsRow, fpsRowParams);
+
+        LinearLayout footerRow = new LinearLayout(this);
+        footerRow.setOrientation(LinearLayout.HORIZONTAL);
 
         logBtn = new Button(this);
         logBtn.setText("Lihat Log");
         logBtn.setAllCaps(false);
         logBtn.setTextColor(COLOR_TEXT);
-        logBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        logBtn.setBackground(roundedRect(Color.parseColor("#243041"), COLOR_CARD_BORDER, dp(10), dp(1)));
+        logBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        logBtn.setBackground(roundedRect(COLOR_BTN_IDLE, COLOR_CARD_BORDER, dp(10), dp(1)));
         logBtn.setOnClickListener(v -> showLogDialog());
-        LinearLayout.LayoutParams logBtnParams = new LinearLayout.LayoutParams(
-            0, dp(40), 1.0f
-        );
+        LinearLayout.LayoutParams logBtnParams = new LinearLayout.LayoutParams(0, dp(38), 1.0f);
         logBtnParams.rightMargin = dp(8);
         footerRow.addView(logBtn, logBtnParams);
 
@@ -226,19 +352,72 @@ public class LaunchActivity extends Activity {
         exitBtn.setText("Keluar");
         exitBtn.setAllCaps(false);
         exitBtn.setTextColor(COLOR_MUTED);
-        exitBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        exitBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         exitBtn.setBackground(roundedRect(Color.TRANSPARENT, COLOR_CARD_BORDER, dp(10), dp(1)));
         exitBtn.setOnClickListener(v -> finish());
-        LinearLayout.LayoutParams exitBtnParams = new LinearLayout.LayoutParams(
-            0, dp(40), 0.7f
-        );
-        footerRow.addView(exitBtn, exitBtnParams);
+        footerRow.addView(exitBtn, new LinearLayout.LayoutParams(0, dp(38), 0.7f));
+        card.addView(footerRow);
 
+        cardScroll.addView(card);
         container.addView(left);
-        container.addView(card);
+        container.addView(cardScroll);
         root.addView(container);
 
         return root;
+    }
+
+    private TextView sectionLabel(String text) {
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextColor(COLOR_MUTED);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
+        tv.setTypeface(Typeface.DEFAULT_BOLD);
+        tv.setLetterSpacing(0.08f);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        lp.bottomMargin = dp(8);
+        tv.setLayoutParams(lp);
+        return tv;
+    }
+
+    private Button makeChipButton(String text) {
+        Button btn = new Button(this);
+        btn.setText(text);
+        btn.setAllCaps(false);
+        btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        btn.setTypeface(Typeface.DEFAULT_BOLD);
+        btn.setPadding(dp(4), 0, dp(4), 0);
+        btn.setMinHeight(0);
+        btn.setMinimumHeight(0);
+        btn.setMinWidth(0);
+        btn.setMinimumWidth(0);
+        return btn;
+    }
+
+    private void styleChip(Button btn, boolean active) {
+        if (active) {
+            btn.setTextColor(COLOR_ACCENT_DARK);
+            btn.setBackground(roundedRect(COLOR_ACCENT, COLOR_ACCENT, dp(8), dp(1)));
+        } else {
+            btn.setTextColor(COLOR_TEXT);
+            btn.setBackground(roundedRect(COLOR_BTN_IDLE, COLOR_CARD_BORDER, dp(8), dp(1)));
+        }
+    }
+
+    private void refreshOptionButtons() {
+        boolean isVulkan = "vulkan".equals(selectedRenderer);
+        headerPill.setText(isVulkan ? "ANDROID ARM64 • VULKAN" : "ANDROID ARM64 • GLES2");
+        styleChip(glesBtn, !isVulkan);
+        styleChip(vulkanBtn, isVulkan);
+
+        for (int i = 0; i < RES_PRESETS.length && i < resButtons.size(); i++) {
+            styleChip(resButtons.get(i), RES_PRESETS[i][0].equals(selectedResolution));
+        }
+
+        fpsToggleBtn.setText(showFps ? "AKTIF" : "NONAKTIF");
+        styleChip(fpsToggleBtn, showFps);
     }
 
     private TextView addStatusRow(LinearLayout parent, String label, String initialBadge) {
@@ -249,22 +428,21 @@ public class LaunchActivity extends Activity {
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
         );
-        rowParams.bottomMargin = dp(10);
+        rowParams.bottomMargin = dp(7);
 
         TextView name = new TextView(this);
         name.setText(label);
         name.setTextColor(COLOR_TEXT);
-        name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        LinearLayout.LayoutParams nameParams = new LinearLayout.LayoutParams(
+        name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        row.addView(name, new LinearLayout.LayoutParams(
             0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.0f
-        );
-        row.addView(name, nameParams);
+        ));
 
         TextView badge = new TextView(this);
         badge.setText(initialBadge);
-        badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
         badge.setTypeface(Typeface.DEFAULT_BOLD);
-        badge.setPadding(dp(10), dp(4), dp(10), dp(4));
+        badge.setPadding(dp(9), dp(3), dp(9), dp(3));
         row.addView(badge);
 
         parent.addView(row, rowParams);
@@ -323,6 +501,66 @@ public class LaunchActivity extends Activity {
         return new File(userDir, LOG_FILE_NAME);
     }
 
+    private void writeIniResolution(File userDir, String resolution) {
+        if ("native".equals(resolution)) {
+            return;
+        }
+        File iniFile = new File(userDir, "sa.ini");
+        List<String> lines = new ArrayList<>();
+        if (iniFile.isFile()) {
+            try (BufferedReader br = new BufferedReader(new FileReader(iniFile))) {
+                String line;
+                while ((line = br.readLine()) != null) {
+                    lines.add(line);
+                }
+            } catch (IOException ignored) {
+                return;
+            }
+        }
+
+        List<String> out = new ArrayList<>();
+        boolean inDisplay = false;
+        boolean sawDisplay = false;
+        boolean wroteRes = false;
+
+        for (String line : lines) {
+            String trimmed = line.trim();
+            if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+                if (inDisplay && !wroteRes) {
+                    out.add("Resolution=" + resolution);
+                    wroteRes = true;
+                }
+                inDisplay = "[Display]".equalsIgnoreCase(trimmed);
+                if (inDisplay) {
+                    sawDisplay = true;
+                }
+                out.add(line);
+            } else if (inDisplay && trimmed.regionMatches(true, 0, "Resolution=", 0, 11)) {
+                out.add("Resolution=" + resolution);
+                wroteRes = true;
+            } else {
+                out.add(line);
+            }
+        }
+        if (inDisplay && !wroteRes) {
+            out.add("Resolution=" + resolution);
+        } else if (!sawDisplay) {
+            if (!out.isEmpty() && !out.get(out.size() - 1).trim().isEmpty()) {
+                out.add("");
+            }
+            out.add("[Display]");
+            out.add("Resolution=" + resolution);
+        }
+
+        try (BufferedWriter bw = new BufferedWriter(new FileWriter(iniFile, false))) {
+            for (String line : out) {
+                bw.write(line);
+                bw.newLine();
+            }
+        } catch (IOException ignored) {
+        }
+    }
+
     private void launchGame() {
         try {
             File userDir = getExternalFilesDir(null);
@@ -332,16 +570,24 @@ public class LaunchActivity extends Activity {
             if (!userDir.exists()) {
                 userDir.mkdirs();
             }
+            writeIniResolution(userDir, selectedResolution);
+
             File activeLog = resolveLogFile();
             Os.setenv("GTASA_DATA", DATA_DIR, true);
             Os.setenv("GTASA_USER_DIR", userDir.getAbsolutePath(), true);
             Os.setenv("GTASA_LOG_FILE", activeLog.getAbsolutePath(), true);
             Os.setenv("GTASA_PORT_SELECT", "skip", true);
+            Os.setenv("GTASA_RENDERER", selectedRenderer, true);
+            Os.setenv("GTASA_ANDROID_RES", selectedResolution, true);
         } catch (ErrnoException e) {
             Toast.makeText(this, "Gagal set env: " + e.getMessage(), Toast.LENGTH_LONG).show();
             return;
         }
-        startActivity(new Intent(this, MainActivity.class));
+        Intent intent = new Intent(this, MainActivity.class);
+        intent.putExtra("show_fps", showFps);
+        intent.putExtra("renderer", selectedRenderer);
+        intent.putExtra("resolution", selectedResolution);
+        startActivity(intent);
         finish();
     }
 
@@ -360,7 +606,6 @@ public class LaunchActivity extends Activity {
         } catch (IOException e) {
             sb.append("Gagal membaca log: ").append(e.getMessage());
         }
-        // Batasi tampilan terakhir agar dialog tetap ringan
         String text = sb.toString();
         if (text.length() > 16000) {
             text = "... (dipotong, tampilkan akhir log) ...\n\n" + text.substring(text.length() - 16000);

@@ -30,7 +30,7 @@ android {
             cmake {
                 arguments(
                     "-DGTASA_PORT_ARCH=aarch64",
-                    "-DGTASA_PORT_VULKAN=off",
+                    "-DGTASA_PORT_VULKAN=on",
                     "-DGTASA_PORT_MOVIES=null",
                     "-DGTASA_PORT_USERTRACKS=null",
                     "-DGTASA_PORT_AUDIO=null",

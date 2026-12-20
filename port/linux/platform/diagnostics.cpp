@@ -67,7 +67,11 @@ const char *Architecture()
 #if defined(__APPLE__)
 const char *const VULKAN_LIBRARY = "libvulkan.1.dylib";
 #else
+#if defined(__ANDROID__)
+const char *const VULKAN_LIBRARY = "libvulkan.so";
+#else
 const char *const VULKAN_LIBRARY = "libvulkan.so.1";
+#endif
 #endif
 
 std::string VersionText(uint32_t version)
@@ -556,7 +560,11 @@ void ReportLibraries()
     const char *const names[] = {
         "libEGL.so.1",       "libGLESv2.so.2",    "libGL.so.1",          "libGLX.so.0",       "libGLdispatch.so.0",
         "libEGL_mesa.so.0",  "libGLX_mesa.so.0",  "libEGL_nvidia.so.0",  "libGLX_nvidia.so.0", "libgbm.so.1",
+#if defined(__ANDROID__)
+        "libvulkan.so",      "libEGL.so",         "libGLESv2.so",
+#else
         "libvulkan.so.1",    "libX11.so.6",       "libwayland-client.so.0",
+#endif
     };
     for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++)
         PrintLibrary(names[i]);
