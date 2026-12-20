@@ -678,6 +678,10 @@ void CMenuManager::DrawBackgroundOverlays()
         Int32 MouseBottom = RsGlobal.screenHeight - StretchY(MAP_WINDOW_TOP);
         Int32 MouseLeft = StretchX(MAP_WINDOW_LEFT);
         Int32 MouseRight = RsGlobal.screenWidth - StretchX(MAP_WINDOW_LEFT);
+#if defined(__ANDROID__)
+        // a finger is not a pointer: GTA SA Android draws no arrow or crosshair, the touch is the feedback
+        (void)MouseTop; (void)MouseBottom; (void)MouseLeft; (void)MouseRight;
+#else
         // the map's crosshair, while it's being dragged
         if (CurrentScreen == SCR_MAP && CPad::GetPad(CurrentPadInUse)->GetLeftMouseButtonOn() && MousePosY > MouseTop &&
             MousePosY < MouseBottom && MousePosX > MouseLeft && MousePosX < MouseRight)
@@ -699,6 +703,7 @@ void CMenuManager::DrawBackgroundOverlays()
                 CRect(MousePosX, MousePosY, MousePosX + StretchX(18.0f), MousePosY + StretchY(18.0f)),
                 CRGBA(255, 255, 255, 255));
         }
+#endif
     }
 }
 

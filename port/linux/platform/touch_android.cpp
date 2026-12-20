@@ -75,6 +75,7 @@ bool cutsceneActive;
 bool skipCutscenePending;
 bool mapOpen;
 bool mapBackPending;
+bool scrollList;
 Finger fingers[MAX_FINGERS];
 int windowW = 1, windowH = 1;
 int lastAxis[SDL_CONTROLLER_AXIS_MAX];
@@ -516,6 +517,16 @@ void PortTouchSetMapOpen(bool open)
 bool PortTouchIsMapOpen()
 {
     return mapOpen;
+}
+
+void PortTouchSetScrollList(bool scrolls)
+{
+    scrollList = scrolls;
+}
+
+bool PortTouchIsScrollList()
+{
+    return scrollList;
 }
 
 bool PortTouchTakeMapBack()

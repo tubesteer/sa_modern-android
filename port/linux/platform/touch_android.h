@@ -56,6 +56,11 @@ void PortTouchSetMapOpen(bool open);
 bool PortTouchIsMapOpen();
 bool PortTouchTakeMapBack();
 
+// True on the menu screens that scroll with a finger drag (the save/load/delete lists, the controls list): a vertical
+// drag there is the mouse wheel, and a tap on a row is made when the finger lifts.
+void PortTouchSetScrollList(bool scrolls);
+bool PortTouchIsScrollList();
+
 // The controls, for the overlay. Returns how many were written (at most max).
 int PortTouchGetControls(PortTouchControl *out, int max);
 

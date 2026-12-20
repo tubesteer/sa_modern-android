@@ -74,6 +74,28 @@ bool pinchActive;
 float pinchLastDist;
 float pinchAccum;
 
+// A finger is not a mouse. The menu reads the pointer's place one frame late (CMenuManager::ProcessMenuOptions hovers
+// with last frame's position, and a click needs DisplayTheMouse, set by a *move* between frames), and the left button
+// is a level the game samples once a frame. A press sent with the move therefore lands on the PREVIOUS touch's place,
+// and a quick tap (down and up inside one frame) is never seen at all: that was the "cursor" feel. So a tap is made
+// the way a mouse makes one: the move first, the press once the position has been seen for TAP_SETTLE samples, and the
+// press held for TAP_MIN_HOLD samples even if the finger is already up. A finger that keeps moving (a slider, the map)
+// presses after TAP_MAX_WAIT samples anyway. On the scrolling lists the press waits for the lift, so a drag is a scroll.
+// "A sample" is one PortWindowGetMouseState call, which is once a frame.
+const int TAP_SETTLE = 2;
+const int TAP_MAX_WAIT = 4;
+const int TAP_MIN_HOLD = 2;
+const float TAP_SLOP = 0.035f;     // of the window's height: a drag longer than this on a list is a scroll
+const float SCROLL_NOTCH = 0.10f;  // of the window's height of finger travel for one wheel notch
+bool tapActive;
+bool tapFingerDown;
+bool tapPressed;
+bool tapScroll;
+int tapSamples;    // samples since the pointer last moved
+int tapSinceDown;  // samples since the finger touched
+int tapHeld;       // samples the press has been down
+float tapStartY, tapLastY, scrollAccum;
+
 void ResetMenuTouch()
 {
     menuFingers[0].used = false;
@@ -82,6 +104,37 @@ void ResetMenuTouch()
     pinchActive = false;
     pinchLastDist = 0.0f;
     pinchAccum = 0.0f;
+    tapActive = tapFingerDown = tapPressed = tapScroll = false;
+    tapSamples = tapSinceDown = tapHeld = 0;
+    tapStartY = tapLastY = scrollAccum = 0.0f;
+}
+
+// once a frame, from PortWindowGetMouseState: the tap's press and release
+void TouchMouseSample()
+{
+    if (!tapActive)
+        return;
+    tapSamples++;
+    tapSinceDown++;
+    if (!tapPressed) {
+        bool ready;
+        if (PortTouchIsScrollList())
+            ready = !tapFingerDown && tapSamples >= TAP_SETTLE;  // a list: the tap is the lift
+        else
+            ready = tapSamples >= TAP_SETTLE || tapSinceDown >= TAP_MAX_WAIT;
+        if (ready) {
+            tapPressed = true;
+            tapHeld = 0;
+        }
+    } else {
+        tapHeld++;
+    }
+    touchMouseLeft = tapPressed;
+    if (tapPressed && !tapFingerDown && tapHeld >= TAP_MIN_HOLD) {
+        tapActive = false;
+        tapPressed = false;
+        touchMouseLeft = false;
+    }
 }
 
 int MenuFingerCount()
@@ -1069,6 +1122,7 @@ bool PortWindowPollEvent(PortEvent *event)
 
                 if (MenuFingerCount() == 2 && PortTouchIsMapOpen()) {
                     touchMouseLeft = false;
+                    tapActive = tapPressed = tapScroll = false;
                     pinchActive = true;
                     pinchLastDist = MenuFingerDist();
                     pinchAccum = 0.0f;
@@ -1076,7 +1130,15 @@ bool PortWindowPollEvent(PortEvent *event)
                 }
                 if (MenuFingerCount() == 1) {
                     pinchActive = false;
-                    touchMouseLeft = true;
+                    // the move now, the press later (TouchMouseSample)
+                    touchMouseLeft = false;
+                    tapActive = true;
+                    tapFingerDown = true;
+                    tapPressed = false;
+                    tapScroll = false;
+                    tapSamples = tapSinceDown = tapHeld = 0;
+                    tapStartY = tapLastY = fy;
+                    scrollAccum = 0.0f;
                     event->type = PORT_EVENT_MOUSE_MOVE;
                     int ex = (int)fx, ey = (int)fy;
                     int gx, gy, gw, gh;
@@ -1116,6 +1178,32 @@ bool PortWindowPollEvent(PortEvent *event)
                     break;
                 }
                 if (!pinchActive && MenuFingerCount() == 1) {
+                    // the lists: a vertical drag is the wheel (the pointer stays where the finger went down)
+                    if (!tapScroll && tapActive && !tapPressed && PortTouchIsScrollList() &&
+                        fabsf(fy - tapStartY) > TAP_SLOP * touchHeight) {
+                        tapScroll = true;
+                        tapActive = false;  // not a tap any more: no press, no click on the lift
+                        touchMouseLeft = false;
+                        tapLastY = fy;
+                        scrollAccum = 0.0f;
+                    }
+                    if (tapScroll) {
+                        scrollAccum += fy - tapLastY;
+                        tapLastY = fy;
+                        float notch = SCROLL_NOTCH * touchHeight;
+                        if (notch < 8.0f)
+                            notch = 8.0f;
+                        while (scrollAccum <= -notch) {
+                            wheelSinceRead -= 120;  // finger up: the list goes on down
+                            scrollAccum += notch;
+                        }
+                        while (scrollAccum >= notch) {
+                            wheelSinceRead += 120;  // finger down: back towards its top
+                            scrollAccum -= notch;
+                        }
+                        break;
+                    }
+                    tapSamples = 0;  // the pointer moved: wait for the game to see the place
                     event->type = PORT_EVENT_MOUSE_MOVE;
                     int ex = (int)fx, ey = (int)fy;
                     int gx, gy, gw, gh;
@@ -1134,8 +1222,12 @@ bool PortWindowPollEvent(PortEvent *event)
                 }
                 if (MenuFingerCount() < 2)
                     pinchActive = false;
-                if (MenuFingerCount() == 0)
-                    touchMouseLeft = false;
+                if (MenuFingerCount() == 0) {
+                    tapFingerDown = false;
+                    tapScroll = false;
+                    if (!tapActive)
+                        touchMouseLeft = false;  // else TouchMouseSample presses (a quick tap) and releases it
+                }
             }
             break;
         }
@@ -1260,6 +1352,7 @@ void PortWindowGetMouseState(PortMouseState *state)
     memset(state->buttons, 0, sizeof(state->buttons));
     // DirectInput's order: left, right, middle, then the two X buttons
 #if defined(__ANDROID__)
+    TouchMouseSample();
     state->buttons[0] = ((buttons & SDL_BUTTON_LMASK) || testMouseLeft || touchMouseLeft) ? 0x80 : 0;
 #else
     state->buttons[0] = ((buttons & SDL_BUTTON_LMASK) || testMouseLeft) ? 0x80 : 0;

@@ -611,8 +611,8 @@ const struct
     // macOS: Metal's (#4680); it has no GL ES, and Vulkan only through MoltenVK
     {"metal", "Metal"},
 #elif defined(__ANDROID__)
+    // Android: GL ES 2 only, so PortSelectDevice auto-skips the desktop selection dialog
     {"gles2", "OpenGL"},
-    {"vulkan", "Vulkan"},
 #else
     {"gles2", "OpenGL"},
     {"vulkan", "Vulkan"},
@@ -794,13 +794,8 @@ bool PortSelectDevice()
     // (sa.ini's) else 800x600, full screen on the desktop as every mode is. The menu's Display Setup still changes
     // them. Linux and Windows, with several renderers, keep the window
     const char *select = getenv("GTASA_PORT_SELECT");
-#if defined(__ANDROID__)
-    bool skip = true;
-    (void)select;
-#else
     bool skip = (select && strcmp(select, "skip") == 0) || dialog.numRenderers <= 1 ||
                 (dialog.skipNextTime && !reason);
-#endif
     if (!skip) {
         // the window waits for the user, which the hang watchdog doesn't count
         PortHangWaitForUser(true);
@@ -1971,6 +1966,7 @@ void PortTouchSetCutscene(bool active);
 bool PortTouchTakeSkipCutscene();
 void PortTouchSetMapOpen(bool open);
 bool PortTouchTakeMapBack();
+void PortTouchSetScrollList(bool scrolls);
 
 // ---- Android ImGui-style Mod Menu backend (thread-safe queue executed on the game thread) ----
 namespace {
@@ -2562,6 +2558,12 @@ int main(int argc, char **argv)
                 bool mapNow = FrontEndMenuManager.m_field5c && (&FrontEndMenuManager.m_field15f)[-2] == SCR_MAP;
                 PortTouchSetCutscene(cutsceneNow);
                 PortTouchSetMapOpen(mapNow);
+                {
+                    int menuScreen = (int)(&FrontEndMenuManager.m_field15f)[-2];  // CurrentScreen
+                    PortTouchSetScrollList(FrontEndMenuManager.m_field5c &&
+                                           (menuScreen == SCR_LOADGAME || menuScreen == SCR_DELETEGAME ||
+                                            menuScreen == SCR_SAVEGAMELIST || menuScreen == SCR_CONTROLLER_REDEFINE));
+                }
                 PortTouchSetGameplay(gGameState == GS_PLAYING_GAME && !FrontEndMenuManager.m_field5c && !cutsceneNow);
                 if (PortTouchTakeSkipCutscene() && CCutsceneMgr::IsCutsceneRunning())
                     CCutsceneMgr::SkipCutscene();
