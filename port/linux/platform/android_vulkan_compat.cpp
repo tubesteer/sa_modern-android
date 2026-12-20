@@ -6,6 +6,7 @@ namespace {
 PFN_vkEnumerateInstanceVersion pfnEnumerateInstanceVersion = NULL;
 PFN_vkGetPhysicalDeviceFeatures2 pfnGetPhysicalDeviceFeatures2 = NULL;
 PFN_vkGetPhysicalDeviceProperties2 pfnGetPhysicalDeviceProperties2 = NULL;
+PFN_vkGetPhysicalDeviceSurfaceCapabilities2KHR pfnGetPhysicalDeviceSurfaceCapabilities2KHR = NULL;
 PFN_vkCmdBeginRendering pfnCmdBeginRendering = NULL;
 PFN_vkCmdEndRendering pfnCmdEndRendering = NULL;
 PFN_vkCmdSetCullMode pfnCmdSetCullMode = NULL;
@@ -43,6 +44,9 @@ void gtasa_vk_android_set_instance(VkInstance instance) {
         instance, "vkGetPhysicalDeviceFeatures2", "vkGetPhysicalDeviceFeatures2KHR");
     pfnGetPhysicalDeviceProperties2 = LoadInstanceFn<PFN_vkGetPhysicalDeviceProperties2>(
         instance, "vkGetPhysicalDeviceProperties2", "vkGetPhysicalDeviceProperties2KHR");
+    pfnGetPhysicalDeviceSurfaceCapabilities2KHR =
+        LoadInstanceFn<PFN_vkGetPhysicalDeviceSurfaceCapabilities2KHR>(
+            instance, "vkGetPhysicalDeviceSurfaceCapabilities2KHR", NULL);
 }
 
 void gtasa_vk_android_set_device(VkDevice device) {
@@ -98,6 +102,17 @@ VKAPI_ATTR void VKAPI_CALL vkGetPhysicalDeviceProperties2(
     } else if (pProperties) {
         vkGetPhysicalDeviceProperties(physicalDevice, &pProperties->properties);
     }
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL vkGetPhysicalDeviceSurfaceCapabilities2KHR(
+    VkPhysicalDevice physicalDevice,
+    const VkPhysicalDeviceSurfaceInfo2KHR *pSurfaceInfo,
+    VkSurfaceCapabilities2KHR *pSurfaceCapabilities) {
+    if (pfnGetPhysicalDeviceSurfaceCapabilities2KHR) {
+        return pfnGetPhysicalDeviceSurfaceCapabilities2KHR(
+            physicalDevice, pSurfaceInfo, pSurfaceCapabilities);
+    }
+    return VK_ERROR_EXTENSION_NOT_PRESENT;
 }
 
 VKAPI_ATTR void VKAPI_CALL vkCmdBeginRendering(
