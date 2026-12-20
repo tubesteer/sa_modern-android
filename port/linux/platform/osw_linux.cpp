@@ -2039,7 +2039,7 @@ void ModProcessAction(int action)
     case 11: CCheat::MuscleCheat(); break;
     case 12: CCheat::FatCheat(); break;
     case 13: CCheat::SkinnyCheat(); break;
-    case 20: CCheat::FixCarCheat(); break;
+    case 20: if (CVehicle *v = FindPlayerVehicle(-1, false)) { v->m_nHealth = 1000.0f; v->Fix(); } break;
     case 21: CCheat::PinkCarsCheat(); break;
     case 22: CCheat::BlackCarsCheat(); break;
     case 23: CCheat::BlowUpCarsCheat(); break;
