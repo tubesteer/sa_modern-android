@@ -1958,6 +1958,8 @@ extern "C" __attribute__((visibility("default"))) int SDL_main(int argc, char **
 #include "FrontEnd/Menus.h"
 #include "FrontEnd/Radar.h"
 #include "Renderer/weather.h"
+#include "Vehicles/Vehicle.h"
+#include <jni.h>
 // platform/touch_android.cpp: fingers are the pad while the game is played and no menu/cutscene is open
 void PortTouchSetGameplay(bool playing);
 void PortTouchSetCutscene(bool active);
