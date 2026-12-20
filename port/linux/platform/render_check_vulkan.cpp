@@ -6,6 +6,10 @@
 #include "platform.h"
 
 #include <vulkan/vulkan.h>
+#if defined(__ANDROID__)
+extern "C" void gtasa_vk_android_set_instance(VkInstance instance);
+extern "C" void gtasa_vk_android_set_device(VkDevice device);
+#endif
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -101,6 +105,9 @@ struct Check
         instanceInfo.ppEnabledExtensionNames = extensions.data();
         if (!Ok(vkCreateInstance(&instanceInfo, NULL, &instance), "vkCreateInstance"))
             return false;
+#if defined(__ANDROID__)
+        gtasa_vk_android_set_instance(instance);
+#endif
         if (!PortWindowCreateVulkanSurface(instance, &surface))
             return false;
 
@@ -169,6 +176,9 @@ struct Check
         deviceInfo.ppEnabledExtensionNames = deviceExtensions;
         if (!Ok(vkCreateDevice(physical, &deviceInfo, NULL, &device), "vkCreateDevice"))
             return false;
+#if defined(__ANDROID__)
+        gtasa_vk_android_set_device(device);
+#endif
         VkQueue queue;
         vkGetDeviceQueue(device, family, 0, &queue);
 

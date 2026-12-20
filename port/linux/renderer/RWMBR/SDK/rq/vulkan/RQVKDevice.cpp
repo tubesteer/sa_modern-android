@@ -17,6 +17,10 @@
 #endif
 
 #include "RQVK.h"
+#if defined(__ANDROID__)
+extern "C" void gtasa_vk_android_set_instance(VkInstance instance);
+extern "C" void gtasa_vk_android_set_device(VkDevice device);
+#endif
 #include "../../../../../platform/platform.h"
 #include "../../../../OSWrapper/OS_BASE/OS/OSSystem.h"
 #include "../../../../OSWrapper/OS_BASE/OS/OSThread.h"
@@ -1895,6 +1899,9 @@ bool Open()
         }
         return Fail("vkCreateInstance failed (%s, %d)", ResultName(result), (int)result);
     }
+#if defined(__ANDROID__)
+    gtasa_vk_android_set_instance(instance);
+#endif
     if (!PortWindowCreateVulkanSurface(instance, &surface))
     {
         surface = VK_NULL_HANDLE;
@@ -2079,6 +2086,10 @@ bool Open()
     deviceInfo.ppEnabledExtensionNames = deviceExtensions;
     deviceInfo.pEnabledFeatures = &enabled;
     result = vkCreateDevice(physicalDevice, &deviceInfo, NULL, &device);
+#if defined(__ANDROID__)
+    if (result == VK_SUCCESS)
+        gtasa_vk_android_set_device(device);
+#endif
     if (result != VK_SUCCESS)
     {
         device = VK_NULL_HANDLE;
